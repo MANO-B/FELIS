@@ -157,6 +157,35 @@ survival_CGP_analysis_logic <- function() {
 
       Data_survival_interactive = Data_survival
       OUTPUT_DATA$figure_surv_CGP_Data_survival_interactive = Data_survival_interactive
+
+      # Competing risk data: temporary quality check
+
+      Data_cr_test <- prepare_competing_risk_data(
+        Data_survival_interactive
+      )
+
+      cr_summary <- summarize_competing_risk_data(
+        Data_cr_test
+      )
+
+      print(cr_summary$summary)
+
+      print(cr_summary$exclusions)
+
+      if (
+        any(
+          Data_cr_test$cr_status == 1L,
+          na.rm = TRUE
+        )
+      ) {
+
+        cr_cif_test <- estimate_treatment_cif(
+          Data_cr_test
+        )
+
+        print(cr_cif_test$timepoints)
+      }
+
       candidate_genes = sort(unique(c(Data_MAF_target$Hugo_Symbol,
                                       paste0(input$special_gene, "_", input$special_gene_mutation_1_name),
                                       paste0(input$special_gene, "_", input$special_gene_mutation_2_name),

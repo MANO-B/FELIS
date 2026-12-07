@@ -71,6 +71,7 @@ source_app <- function(fname) {
 source_app("initialize.R")
 source_app("RECIST.R")
 source_app("survival_function.R")
+source_app("CGP_competing_risk.R")
 source_app("ui.R")
 
 # Define server logic required to draw a histogram

@@ -1,0 +1,229 @@
+
+# ============================================================
+# CGP_competing_risk.R
+# Competing risk analysis for CGP-recommended therapy
+# ============================================================
+
+
+# ============================================================
+# 1. Prepare competing risk data
+#
+# cr_status:
+#   0 = Right censoring
+#   1 = Initiation of CGP-recommended therapy
+#   2 = Death before initiation of recommended therapy
+#
+# Time unit: days
+# ============================================================
+
+prepare_competing_risk_data <- function(data) {
+
+  required_columns <- c(
+    "EP_treat",
+    "censor",
+    "time_enroll_treat",
+    "time_enroll_final"
+  )
+
+  missing_columns <- setdiff(
+    required_columns,
+    colnames(data)
+  )
+
+  if (length(missing_columns) > 0) {
+    stop(
+      "Missing required columns: ",
+      paste(missing_columns, collapse = ", ")
+    )
+  }
+
+  data <- data %>%
+    dplyr::mutate(
+      cr_treat = as.integer(
+        as.character(EP_treat)
+      ),
+      cr_death = as.integer(
+        as.character(censor)
+      ),
+      cr_treat_time = as.numeric(
+        as.character(time_enroll_treat)
+      ),
+      cr_final_time = as.numeric(
+        as.character(time_enroll_final)
+      )
+    ) %>%
+
+    # Check data quality
+    dplyr::mutate(
+      cr_exclusion_reason = dplyr::case_when(
+
+        is.na(cr_treat) |
+          !cr_treat %in% c(0L, 1L) ~
+          "Unknown treatment status",
+
+        is.na(cr_death) |
+          !cr_death %in% c(0L, 1L) ~
+          "Unknown death status",
+
+        !is.finite(cr_final_time) ~
+          "Missing follow-up time",
+
+        cr_final_time < 0 ~
+          "Negative follow-up time",
+
+        cr_treat == 1L &
+          !is.finite(cr_treat_time) ~
+          "Missing treatment initiation date",
+
+        cr_treat == 1L &
+          cr_treat_time < 0 ~
+          "Treatment before enrollment",
+
+        cr_treat == 1L &
+          cr_death == 1L &
+          cr_treat_time > cr_final_time ~
+          "Treatment after death",
+
+        cr_treat == 1L &
+          cr_death == 0L &
+          cr_treat_time > cr_final_time ~
+          "Treatment after last follow-up",
+
+        cr_treat == 0L &
+          cr_death == 0L &
+          cr_final_time == 0 ~
+          "No follow-up",
+
+        TRUE ~ NA_character_
+      ),
+
+      cr_valid = is.na(cr_exclusion_reason)
+    ) %>%
+
+    # Define competing risk events
+    dplyr::mutate(
+      cr_status = dplyr::case_when(
+
+        !cr_valid ~ NA_integer_,
+
+        cr_treat == 1L ~ 1L,
+
+        cr_death == 1L ~ 2L,
+
+        TRUE ~ 0L
+      ),
+
+      cr_time = dplyr::case_when(
+
+        !cr_valid ~ NA_real_,
+
+        cr_status == 1L ~ cr_treat_time,
+
+        TRUE ~ cr_final_time
+      )
+    )
+
+  return(data)
+}
+
+
+# ============================================================
+# 2. Summarize competing risk data
+# ============================================================
+
+summarize_competing_risk_data <- function(data) {
+
+  summary_table <- data %>%
+    dplyr::summarise(
+
+      N_total = dplyr::n(),
+
+      N_valid = sum(
+        cr_valid,
+        na.rm = TRUE
+      ),
+
+      N_excluded = sum(
+        !cr_valid,
+        na.rm = TRUE
+      ),
+
+      N_treatment = sum(
+        cr_status == 1L,
+        na.rm = TRUE
+      ),
+
+      N_death = sum(
+        cr_status == 2L,
+        na.rm = TRUE
+      ),
+
+      N_censored = sum(
+        cr_status == 0L,
+        na.rm = TRUE
+      ),
+
+      N_zero_time = sum(
+        cr_time == 0,
+        na.rm = TRUE
+      )
+    )
+
+  exclusion_table <- data %>%
+    dplyr::filter(!cr_valid) %>%
+    dplyr::count(
+      cr_exclusion_reason,
+      name = "N",
+      sort = TRUE
+    )
+
+  return(
+    list(
+      summary = summary_table,
+      exclusions = exclusion_table
+    )
+  )
+}
+
+
+# ============================================================
+# 3. Estimate cumulative incidence
+# ============================================================
+
+estimate_treatment_cif <- function(
+    data,
+    times = c(3, 6, 12, 24) * 365.25 / 12
+) {
+
+  data_valid <- data %>%
+    dplyr::filter(cr_valid)
+
+  if (nrow(data_valid) == 0) {
+    stop("No valid competing risk data.")
+  }
+
+  if (!any(data_valid$cr_status == 1L)) {
+    stop("No recommended therapy events.")
+  }
+
+  fit <- cmprsk::cuminc(
+    ftime = data_valid$cr_time,
+    fstatus = data_valid$cr_status,
+    cencode = 0
+  )
+
+  cif_timepoints <- cmprsk::timepoints(
+    fit,
+    times = times
+  )
+
+  return(
+    list(
+      fit = fit,
+      timepoints = cif_timepoints,
+      times = times,
+      N = nrow(data_valid)
+    )
+  )
+}
+
