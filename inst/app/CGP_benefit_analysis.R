@@ -49,7 +49,8 @@ CGP_benefit_analysis_logic <- function() {
                       time_2L_final,
                       time_diagnosis_enroll,
                       time_diagnosis_final,
-                      time_2L_enroll
+                      time_2L_enroll,
+                      time_enroll_treat
         )
       if(input$HER2 == "No"){
         Data_case_target = Data_case_target %>%
