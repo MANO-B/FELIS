@@ -497,20 +497,20 @@ CGP_benefit_analysis_logic <- function() {
               shiny::tags$h4("5. Removed predictors"),
 
               shiny::tags$pre(
-                if (
-                  length(
-                    fg_result$removed_predictors
-                  ) == 0L
-                ) {
+                if (nrow(fg_result$removed_details) == 0L) {
                   "None"
                 } else {
                   paste(
-                    fg_result$removed_predictors,
-                    collapse = ", "
+                    capture.output(
+                      print(
+                        fg_result$removed_details,
+                        row.names = FALSE
+                      )
+                    ),
+                    collapse = "\n"
                   )
                 }
               ),
-
               size = "l",
               easyClose = TRUE,
 

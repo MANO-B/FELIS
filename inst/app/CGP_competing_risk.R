@@ -310,6 +310,11 @@ fit_fg_model <- function(
 
   d <- droplevels(d)
 
+
+  # ============================================================
+  # Remove constant and collinear predictors
+  # ============================================================
+
   # Remove predictors without variation
   predictors_used <- predictors[
     vapply(
@@ -320,6 +325,101 @@ fit_fg_model <- function(
       logical(1)
     )
   ]
+
+  predictors_removed <- setdiff(
+    predictors,
+    predictors_used
+  )
+
+  # Record exclusion reasons
+  removed_details <- data.frame(
+    Variable = predictors_removed,
+    Reason = rep(
+      "No variation",
+      length(predictors_removed)
+    ),
+    stringsAsFactors = FALSE
+  )
+
+  # Detect linear dependencies after dummy encoding
+  while (length(predictors_used) > 0L) {
+
+    formula_check <- stats::reformulate(
+      predictors_used
+    )
+
+    X <- stats::model.matrix(
+      formula_check,
+      data = d
+    )
+
+    qr_X <- qr(
+      X,
+      tol = 1e-7
+    )
+
+    # Full-rank design matrix
+    if (qr_X$rank == ncol(X)) {
+      break
+    }
+
+    # Identify linearly dependent columns
+    dependent_idx <- qr_X$pivot[
+      seq.int(
+        qr_X$rank + 1L,
+        ncol(X)
+      )
+    ]
+
+    dependent_columns <- colnames(X)[
+      dependent_idx
+    ]
+
+    # Map dummy variables to original predictors
+    term_index <- attr(X, "assign")[
+      dependent_idx
+    ]
+
+    term_labels <- attr(
+      stats::terms(formula_check),
+      "term.labels"
+    )
+
+    dependent_terms <- unique(
+      term_labels[term_index[term_index > 0L]]
+    )
+
+    if (length(dependent_terms) == 0L) {
+      stop(
+        "Unable to resolve linear dependency."
+      )
+    }
+
+    # Remove one predictor and recheck
+    variable_to_remove <- tail(
+      dependent_terms,
+      1L
+    )
+
+    removed_details <- rbind(
+      removed_details,
+      data.frame(
+        Variable = variable_to_remove,
+        Reason = paste0(
+          "Linear dependency: ",
+          paste(
+            dependent_columns,
+            collapse = ", "
+          )
+        )
+      )
+    )
+
+    predictors_used <- setdiff(
+      predictors_used,
+      variable_to_remove
+    )
+  }
 
   predictors_removed <- setdiff(
     predictors,
@@ -345,10 +445,62 @@ fit_fg_model <- function(
   )
 
   # Fine-Gray regression
-  fit <- riskRegression::FGR(
-    formula = formula_fg,
-    data = d,
-    cause = 1
+  fit <- tryCatch(
+
+    riskRegression::FGR(
+      formula = formula_fg,
+      data = d,
+      cause = 1
+    ),
+
+    error = function(e) {
+
+      diagnostic_text <- vapply(
+        predictors_used,
+
+        function(v) {
+
+          tab <- table(
+            d[[v]],
+            factor(
+              d$cr_status,
+              levels = c(0, 1, 2)
+            )
+          )
+
+          paste0(
+            "\n\nVariable: ", v, "\n",
+            paste(
+              capture.output(print(tab)),
+              collapse = "\n"
+            )
+          )
+        },
+
+        character(1)
+      )
+
+      stop(
+        conditionMessage(e),
+
+        "\n\nRemoved predictors:\n",
+
+        paste(
+          capture.output(
+            print(removed_details)
+          ),
+          collapse = "\n"
+        ),
+
+        "\n\nEvent distributions:",
+        paste(
+          diagnostic_text,
+          collapse = "\n"
+        ),
+
+        call. = FALSE
+      )
+    }
   )
 
   fg <- fit$crrFit
@@ -453,6 +605,7 @@ fit_fg_model <- function(
       summary = sample_summary,
       predictors = predictors_used,
       removed_predictors = predictors_removed,
+      removed_details = removed_details,
       data = d,
       times = times,
       cif = cif
