@@ -158,7 +158,8 @@ survival_CGP_analysis_logic <- function() {
       Data_survival_interactive = Data_survival
       OUTPUT_DATA$figure_surv_CGP_Data_survival_interactive = Data_survival_interactive
 
-      # Competing risk data: temporary quality check
+
+      # Competing risk data: quality check
 
       Data_cr_test <- prepare_competing_risk_data(
         Data_survival_interactive
@@ -168,23 +169,82 @@ survival_CGP_analysis_logic <- function() {
         Data_cr_test
       )
 
-      print(cr_summary$summary)
+      # Estimate cumulative incidence
+      cr_cif_test <- tryCatch(
+        estimate_treatment_cif(Data_cr_test),
+        error = function(e) e
+      )
 
-      print(cr_summary$exclusions)
+      # Save results within the Shiny session
+      OUTPUT_DATA$CGP_cr_data <- Data_cr_test
+      OUTPUT_DATA$CGP_cr_summary <- cr_summary
+      OUTPUT_DATA$CGP_cr_cif <- cr_cif_test
 
-      if (
-        any(
-          Data_cr_test$cr_status == 1L,
-          na.rm = TRUE
+      # Show results in a modal window
+      cr_summary_vertical <- data.frame(
+        Item = names(cr_summary$summary),
+        N = as.numeric(unlist(cr_summary$summary))
+      )
+      shiny::showModal(
+        shiny::modalDialog(
+          title = "Competing risk analysis: Data quality check",
+
+          shiny::tags$h4("1. Summary"),
+
+          shiny::tags$pre(
+            paste(
+              capture.output(
+                print(
+                  cr_summary_vertical,
+                  row.names = FALSE
+                )
+              ),
+              collapse = "\n"
+            )
+          ),
+
+          shiny::tags$h4("2. Exclusion reasons"),
+
+          shiny::tags$pre(
+            paste(
+              capture.output(
+                print(
+                  as.data.frame(cr_summary$exclusions),
+                  row.names = FALSE
+                )
+              ),
+              collapse = "\n"
+            )
+          ),
+
+          shiny::tags$h4("3. Cumulative incidence"),
+
+          shiny::tags$pre(
+            if (inherits(cr_cif_test, "error")) {
+              conditionMessage(cr_cif_test)
+            } else {
+              paste(
+                capture.output(
+                  print(
+                    round(
+                      cr_cif_test$timepoints$est * 100,
+                      2
+                    )
+                  )
+                ),
+                collapse = "\n"
+              )
+            }
+          ),
+
+          size = "l",
+          easyClose = TRUE,
+
+          footer = shiny::tagList(
+            shiny::modalButton("Close")
+          )
         )
-      ) {
-
-        cr_cif_test <- estimate_treatment_cif(
-          Data_cr_test
-        )
-
-        print(cr_cif_test$timepoints)
-      }
+      )
 
       candidate_genes = sort(unique(c(Data_MAF_target$Hugo_Symbol,
                                       paste0(input$special_gene, "_", input$special_gene_mutation_1_name),
