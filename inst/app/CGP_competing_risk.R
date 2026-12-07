@@ -704,8 +704,8 @@ create_fg_nomogram <- function(fg_result) {
 
         values <- unique(
           seq(
-            min(d[[v]),
-            max(d[[v]),
+            min(d[[v]]),
+            max(d[[v]]),
             length.out = 6
           )
         )
