@@ -1180,6 +1180,7 @@ cross_validate_fg <- function(
       ID,
       cr_time,
       cr_status,
+      cr_valid,
       dplyr::all_of(predictors)
     ) %>%
     as.data.frame()
