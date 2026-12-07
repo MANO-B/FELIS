@@ -398,6 +398,71 @@ CGP_benefit_analysis_logic <- function() {
           }
         }
 
+
+        # ============================================================
+        # Fine-Gray regression: Cross-validation
+        # ============================================================
+
+        OUTPUT_DATA$CGP_fg_cv <- NULL
+        OUTPUT_DATA$CGP_fg_cv_predictions <- NULL
+        OUTPUT_DATA$CGP_fg_cv_error <- NULL
+
+        if (!inherits(fg_result, "error")) {
+
+          fg_cv <- tryCatch(
+
+            shiny::withProgress(
+
+              message = "Fine-Gray cross-validation",
+              value = 0,
+
+              {
+
+                cross_validate_fg(
+                  data = Data_fg,
+
+                  predictors = fg_predictors,
+
+                  times = fg_result$times,
+
+                  v = 5L,
+
+                  seed = 12345L,
+
+                  progress = function(k, v) {
+
+                    shiny::setProgress(
+                      value = (k - 1) / v,
+
+                      detail = paste0(
+                        "Fitting fold ",
+                        k,
+                        " of ",
+                        v
+                      )
+                    )
+                  }
+                )
+              }
+            ),
+
+            error = function(e) e
+          )
+
+          if (inherits(fg_cv, "error")) {
+
+            OUTPUT_DATA$CGP_fg_cv_error <-
+              conditionMessage(fg_cv)
+
+          } else {
+
+            OUTPUT_DATA$CGP_fg_cv <- fg_cv
+
+            OUTPUT_DATA$CGP_fg_cv_predictions <-
+              fg_cv$predictions
+          }
+        }
+
         # ============================================================
         # Fine-Gray regression: Shiny diagnostic modal
         # ============================================================
@@ -584,6 +649,113 @@ CGP_benefit_analysis_logic <- function() {
                   )
                 }
               }),
+
+
+              shiny::tags$h4(
+                "8. Fine-Gray cross-validation"
+              ),
+
+              if (!is.null(OUTPUT_DATA$CGP_fg_cv_error)) {
+
+                shiny::tags$pre(
+                  OUTPUT_DATA$CGP_fg_cv_error,
+                  style = "color: red;"
+                )
+
+              } else if (is.null(OUTPUT_DATA$CGP_fg_cv)) {
+
+                shiny::tags$p(
+                  "Cross-validation not available."
+                )
+
+              } else {
+
+                cv <- OUTPUT_DATA$CGP_fg_cv
+
+                cv_calibration <- cv$calibration %>%
+                  dplyr::mutate(
+                    Observed = round(
+                      Observed * 100, 2
+                    ),
+                    Predicted = round(
+                      Predicted * 100, 2
+                    ),
+                    Difference = round(
+                      Difference * 100, 2
+                    )
+                  )
+
+                shiny::tagList(
+
+                  shiny::tags$h5(
+                    "8.1. Sample summary"
+                  ),
+
+                  shiny::tags$pre(
+                    paste(
+                      capture.output(
+                        print(
+                          cv$summary,
+                          row.names = FALSE
+                        )
+                      ),
+                      collapse = "\n"
+                    )
+                  ),
+
+                  shiny::tags$h5(
+                    "8.2. Fold summary"
+                  ),
+
+                  shiny::tags$pre(
+                    paste(
+                      capture.output(
+                        print(
+                          cv$fold_summary,
+                          row.names = FALSE
+                        )
+                      ),
+                      collapse = "\n"
+                    )
+                  ),
+
+                  shiny::tags$h5(
+                    "8.3. Observed vs OOF predicted CIF (%)"
+                  ),
+
+                  shiny::tags$pre(
+                    paste(
+                      capture.output(
+                        print(
+                          cv_calibration,
+                          row.names = FALSE
+                        )
+                      ),
+                      collapse = "\n"
+                    )
+                  ),
+
+                  shiny::tags$h5(
+                    "8.4. Removed predictors by fold"
+                  ),
+
+                  shiny::tags$pre(
+                    if (nrow(cv$fold_removed) == 0L) {
+                      "None"
+                    } else {
+                      paste(
+                        capture.output(
+                          print(
+                            cv$fold_removed,
+                            row.names = FALSE
+                          )
+                        ),
+                        collapse = "\n"
+                      )
+                    }
+                  )
+                )
+              },
 
               size = "l",
               easyClose = TRUE,

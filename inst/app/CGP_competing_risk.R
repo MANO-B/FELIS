@@ -1156,3 +1156,366 @@ validate_fg_nomogram <- function(
   return(result)
 }
 
+
+# ============================================================
+# 8. Cross-validation for Fine-Gray regression
+# ============================================================
+
+cross_validate_fg <- function(
+    data,
+    predictors,
+    times = c(3, 6, 12, 24) * 365.25 / 12,
+    v = 5L,
+    seed = 12345L,
+    progress = NULL
+) {
+
+  # ----------------------------------------------------------
+  # Prepare analysis dataset
+  # ----------------------------------------------------------
+
+  d <- data %>%
+    dplyr::filter(cr_valid %in% TRUE) %>%
+    dplyr::select(
+      ID,
+      cr_time,
+      cr_status,
+      dplyr::all_of(predictors)
+    ) %>%
+    as.data.frame()
+
+  N_valid <- nrow(d)
+
+  d <- d[
+    stats::complete.cases(d),
+    ,
+    drop = FALSE
+  ]
+
+  if (anyDuplicated(d$ID) > 0L) {
+    stop("Duplicated patient IDs.")
+  }
+
+  N_complete <- nrow(d)
+
+  if (N_complete < v) {
+    stop("Insufficient observations.")
+  }
+
+  event_counts <- table(
+    factor(
+      d$cr_status,
+      levels = c(0, 1, 2)
+    )
+  )
+
+  if (any(event_counts < v)) {
+    stop(
+      "Insufficient events for ",
+      v,
+      "-fold stratified cross-validation."
+    )
+  }
+
+  # ----------------------------------------------------------
+  # Stratified fold assignment
+  # ----------------------------------------------------------
+
+  set.seed(seed)
+
+  fold_id <- integer(N_complete)
+
+  for (status in c(0L, 1L, 2L)) {
+
+    idx <- which(
+      d$cr_status == status
+    )
+
+    fold_id[idx] <- sample(
+      rep(
+        seq_len(v),
+        length.out = length(idx)
+      )
+    )
+  }
+
+  # ----------------------------------------------------------
+  # Prepare output matrices
+  # ----------------------------------------------------------
+
+  oof_risk <- matrix(
+    NA_real_,
+    nrow = N_complete,
+    ncol = length(times)
+  )
+
+  colnames(oof_risk) <- paste0(
+    "Risk_",
+    round(times / 365.25 * 12),
+    "m"
+  )
+
+  fold_summary <- vector("list", v)
+
+  fold_coefficients <- vector("list", v)
+
+  fold_removed <- vector("list", v)
+
+  # ----------------------------------------------------------
+  # Cross-validation
+  # ----------------------------------------------------------
+
+  for (k in seq_len(v)) {
+
+    if (is.function(progress)) {
+      progress(k, v)
+    }
+
+    train_idx <- which(fold_id != k)
+    test_idx <- which(fold_id == k)
+
+    train <- d[
+      train_idx,
+      ,
+      drop = FALSE
+    ]
+
+    test <- d[
+      test_idx,
+      ,
+      drop = FALSE
+    ]
+
+    # Fit using training data only
+    fit_k <- tryCatch(
+
+      fit_fg_model(
+        data = train,
+        predictors = predictors,
+        times = times
+      ),
+
+      error = function(e) {
+        stop(
+          "Fold ", k,
+          ": Model fitting failed.\n",
+          conditionMessage(e),
+          call. = FALSE
+        )
+      }
+    )
+
+    # --------------------------------------------------------
+    # Align validation factor levels with training data
+    # --------------------------------------------------------
+
+    test_predict <- test
+
+    for (var in fit_k$predictors) {
+
+      train_var <- fit_k$data[[var]]
+
+      if (is.factor(train_var)) {
+
+        train_levels <- levels(train_var)
+
+        unseen_levels <- setdiff(
+          unique(
+            as.character(test_predict[[var]])
+          ),
+          train_levels
+        )
+
+        if (length(unseen_levels) > 0L) {
+
+          stop(
+            "Fold ", k,
+            ": Unseen validation levels in ",
+            var,
+            ": ",
+            paste(
+              unseen_levels,
+              collapse = ", "
+            ),
+            call. = FALSE
+          )
+        }
+
+        test_predict[[var]] <- factor(
+          as.character(test_predict[[var]]),
+          levels = train_levels
+        )
+      }
+    }
+
+    # --------------------------------------------------------
+    # Predict held-out observations
+    # --------------------------------------------------------
+
+    pred_k <- tryCatch(
+
+      riskRegression::predictRisk(
+        fit_k$model,
+        newdata = test_predict,
+        times = times
+      ),
+
+      error = function(e) {
+        stop(
+          "Fold ", k,
+          ": Prediction failed.\n",
+          conditionMessage(e),
+          call. = FALSE
+        )
+      }
+    )
+
+    pred_k <- matrix(
+      pred_k,
+      nrow = nrow(test),
+      ncol = length(times)
+    )
+
+    if (
+      any(!is.finite(pred_k)) ||
+      any(pred_k < 0 | pred_k > 1)
+    ) {
+      stop(
+        "Fold ", k,
+        ": Invalid predicted probabilities."
+      )
+    }
+
+    # Save out-of-fold predictions
+    oof_risk[test_idx, ] <- pred_k
+
+    # --------------------------------------------------------
+    # Fold summary
+    # --------------------------------------------------------
+
+    fold_summary[[k]] <- data.frame(
+      Fold = k,
+      N_train = nrow(train),
+      N_test = nrow(test),
+
+      Train_treatment =
+        sum(train$cr_status == 1L),
+
+      Test_treatment =
+        sum(test$cr_status == 1L),
+
+      Test_death =
+        sum(test$cr_status == 2L),
+
+      Test_censored =
+        sum(test$cr_status == 0L),
+
+      Predictors =
+        length(fit_k$predictors),
+
+      Parameters =
+        nrow(fit_k$coefficients)
+    )
+
+    # Store coefficients for stability assessment
+    fold_coefficients[[k]] <-
+      fit_k$coefficients %>%
+      dplyr::mutate(Fold = k)
+
+    # Store removed predictors
+    fold_removed[[k]] <-
+      fit_k$removed_details %>%
+      dplyr::mutate(Fold = k)
+
+    # Models are not retained to reduce memory usage
+    rm(fit_k, pred_k, train, test, test_predict)
+  }
+
+  # ----------------------------------------------------------
+  # Check prediction completeness
+  # ----------------------------------------------------------
+
+  if (anyNA(oof_risk)) {
+    stop("Incomplete out-of-fold predictions.")
+  }
+
+  # ----------------------------------------------------------
+  # Combine predictions with observed outcomes
+  # ----------------------------------------------------------
+
+  prediction_data <- cbind(
+    d[, c("ID", "cr_time", "cr_status")],
+    Fold = fold_id,
+    as.data.frame(oof_risk)
+  )
+
+  # ----------------------------------------------------------
+  # Observed cumulative incidence
+  # ----------------------------------------------------------
+
+  cif <- cmprsk::cuminc(
+    ftime = d$cr_time,
+    fstatus = d$cr_status,
+    cencode = 0
+  )
+
+  cif_at_times <- cmprsk::timepoints(
+    cif,
+    times = times
+  )
+
+  observed <- as.numeric(
+    cif_at_times$est["1 1", ]
+  )
+
+  # ----------------------------------------------------------
+  # Compare observed and cross-validated predictions
+  # ----------------------------------------------------------
+
+  calibration_summary <- data.frame(
+    Months = round(times / 365.25 * 12),
+    Observed = observed,
+    Predicted = colMeans(oof_risk),
+    Difference = colMeans(oof_risk) - observed
+  )
+
+  sample_summary <- data.frame(
+    Item = c(
+      "Valid observations",
+      "Complete cases",
+      "Excluded due to missing predictors",
+      "Out-of-fold predictions",
+      "Treatment events",
+      "Competing deaths",
+      "Right censoring"
+    ),
+
+    N = c(
+      N_valid,
+      N_complete,
+      N_valid - N_complete,
+      nrow(prediction_data),
+      sum(d$cr_status == 1L),
+      sum(d$cr_status == 2L),
+      sum(d$cr_status == 0L)
+    )
+  )
+
+  return(
+    list(
+      predictions = prediction_data,
+      fold_summary = dplyr::bind_rows(fold_summary),
+      fold_coefficients = dplyr::bind_rows(
+        fold_coefficients
+      ),
+      fold_removed = dplyr::bind_rows(
+        fold_removed
+      ),
+      calibration = calibration_summary,
+      summary = sample_summary,
+      times = times,
+      v = v,
+      seed = seed
+    )
+  )
+}
