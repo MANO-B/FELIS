@@ -613,3 +613,546 @@ fit_fg_model <- function(
   )
 }
 
+
+# ============================================================
+# 5. Create Fine-Gray nomogram data
+# ============================================================
+
+create_fg_nomogram <- function(fg_result) {
+
+  fit <- fg_result$model
+  d <- fg_result$data
+  predictors <- fg_result$predictors
+  times <- fg_result$times
+
+  beta <- fit$crrFit$coef
+
+  # Model matrix without response
+  rhs <- stats::delete.response(
+    stats::terms(fg_result$formula)
+  )
+
+  X <- stats::model.matrix(
+    rhs,
+    data = d
+  )
+
+  X <- X[
+    ,
+    colnames(X) != "(Intercept)",
+    drop = FALSE
+  ]
+
+  if (!all(names(beta) %in% colnames(X))) {
+    stop(
+      "Coefficient and model matrix mismatch."
+    )
+  }
+
+  X <- X[, names(beta), drop = FALSE]
+
+  # Reference patient
+  ref <- d[1, , drop = FALSE]
+
+  for (v in predictors) {
+
+    if (is.factor(d[[v]])) {
+
+      ref[[v]] <- factor(
+        levels(d[[v]])[1],
+        levels = levels(d[[v]])
+      )
+
+    } else {
+
+      ref[[v]] <- min(
+        d[[v]],
+        na.rm = TRUE
+      )
+    }
+  }
+
+  get_lp <- function(newdata) {
+
+    mm <- stats::model.matrix(
+      rhs,
+      data = newdata
+    )
+
+    mm <- mm[
+      ,
+      names(beta),
+      drop = FALSE
+    ]
+
+    drop(mm %*% beta)
+  }
+
+  reference_lp <- get_lp(ref)
+
+  # Contribution of each predictor
+  contribution_list <- lapply(
+    predictors,
+
+    function(v) {
+
+      if (is.factor(d[[v]])) {
+
+        values <- levels(d[[v]])
+
+      } else {
+
+        values <- unique(
+          seq(
+            min(d[[v]),
+            max(d[[v]),
+            length.out = 6
+          )
+        )
+      }
+
+      nd <- ref[
+        rep(1, length(values)),
+        ,
+        drop = FALSE
+      ]
+
+      if (is.factor(d[[v]])) {
+
+        nd[[v]] <- factor(
+          values,
+          levels = levels(d[[v]])
+        )
+
+      } else {
+
+        nd[[v]] <- values
+      }
+
+      lp <- get_lp(nd) - reference_lp
+
+      data.frame(
+        Variable = v,
+        Level = as.character(values),
+        Contribution = lp,
+        stringsAsFactors = FALSE
+      )
+    }
+  )
+
+  # Maximum range among predictors
+  ranges <- vapply(
+    contribution_list,
+    function(x) {
+      diff(range(x$Contribution))
+    },
+    numeric(1)
+  )
+
+  max_range <- max(ranges)
+
+  if (!is.finite(max_range) ||
+      max_range <= 0) {
+    stop("Unable to define nomogram points.")
+  }
+
+  point_scale <- 100 / max_range
+
+  min_contribution <- sum(
+    vapply(
+      contribution_list,
+      function(x) {
+        min(x$Contribution)
+      },
+      numeric(1)
+    )
+  )
+
+  # Assign points
+  point_table <- do.call(
+    rbind,
+
+    lapply(
+      contribution_list,
+
+      function(x) {
+
+        x$Points <- (
+          x$Contribution -
+            min(x$Contribution)
+        ) * point_scale
+
+        x
+      }
+    )
+  )
+
+  rownames(point_table) <- NULL
+
+  max_total_points <- sum(ranges) *
+    point_scale
+
+  # Baseline cumulative
+  # subdistribution hazard
+  fg <- fit$crrFit
+
+  baseline_hazard <- vapply(
+    times,
+
+    function(t) {
+
+      sum(
+        fg$bfitj[
+          fg$uftime <= t
+        ]
+      )
+    },
+
+    numeric(1)
+  )
+
+  names(baseline_hazard) <- paste0(
+    round(times / 365.25 * 12),
+    "m"
+  )
+
+  # Convert points to cumulative incidence
+  risk_from_points <- function(points, index) {
+
+    lp <- reference_lp +
+      min_contribution +
+      points / point_scale
+
+    -expm1(
+      -baseline_hazard[index] * exp(lp)
+    )
+  }
+
+  return(
+    list(
+      point_table = point_table,
+      predictors = predictors,
+      reference = ref,
+      reference_lp = reference_lp,
+      min_contribution = min_contribution,
+      point_scale = point_scale,
+      max_total_points = max_total_points,
+      baseline_hazard = baseline_hazard,
+      times = times,
+      risk_from_points = risk_from_points
+    )
+  )
+}
+
+
+# ============================================================
+# 6. Plot Fine-Gray nomogram
+# ============================================================
+
+plot_fg_nomogram <- function(
+    nom,
+    risk_ticks = c(
+      0.01, 0.02, 0.05, 0.10,
+      0.15, 0.20, 0.30, 0.40,
+      0.50, 0.60, 0.80
+    )
+) {
+
+  n_variables <- length(
+    nom$predictors
+  )
+
+  n_times <- length(
+    nom$times
+  )
+
+  n_rows <- n_variables +
+    n_times + 4
+
+  old_par <- graphics::par(
+    no.readonly = TRUE
+  )
+
+  on.exit(
+    graphics::par(old_par)
+  )
+
+  graphics::par(
+    mar = c(2, 1, 3, 2),
+    xpd = NA
+  )
+
+  graphics::plot.new()
+
+  graphics::plot.window(
+    xlim = c(-45, 105),
+    ylim = c(0, n_rows),
+    xaxs = "i",
+    yaxs = "i"
+  )
+
+  # Draw axis
+  draw_axis <- function(
+    y,
+    label,
+    x,
+    tick_labels,
+    xmax = 100,
+    cex = 0.8,
+    alternate = FALSE
+  ) {
+
+    graphics::text(
+      x = -43,
+      y = y,
+      labels = label,
+      adj = 0,
+      cex = 0.8
+    )
+
+    graphics::segments(
+      0, y,
+      xmax, y
+    )
+
+    graphics::segments(
+      x, y,
+      x, y + 0.12
+    )
+
+    offset <- rep(
+      0.27,
+      length(x)
+    )
+
+    if (alternate &&
+        length(x) > 1L) {
+
+      offset <- rep(
+        c(0.27, 0.52),
+        length.out = length(x)
+      )
+    }
+
+    graphics::text(
+      x,
+      y + offset,
+      labels = tick_labels,
+      cex = cex
+    )
+  }
+
+  # Points axis
+  y <- n_rows - 1
+
+  draw_axis(
+    y = y,
+    label = "Points",
+    x = seq(0, 100, 10),
+    tick_labels = seq(0, 100, 10)
+  )
+
+  # Individual predictors
+  for (v in nom$predictors) {
+
+    y <- y - 1
+
+    tmp <- nom$point_table[
+      nom$point_table$Variable == v,
+      ,
+      drop = FALSE
+    ]
+
+    tmp <- tmp[
+      order(tmp$Points),
+      ,
+      drop = FALSE
+    ]
+
+    draw_axis(
+      y = y,
+      label = v,
+      x = tmp$Points,
+      tick_labels = tmp$Level,
+      xmax = max(tmp$Points),
+      alternate = TRUE
+    )
+  }
+
+  # Total points axis
+  y <- y - 1.5
+
+  total_ticks <- pretty(
+    c(0, nom$max_total_points),
+    n = 8
+  )
+
+  total_ticks <- total_ticks[
+    total_ticks >= 0 &
+      total_ticks <= nom$max_total_points
+  ]
+
+  draw_axis(
+    y = y,
+    label = "Total points",
+
+    x = total_ticks /
+      nom$max_total_points * 100,
+
+    tick_labels = total_ticks
+  )
+
+  # Time-specific CIF axes
+  for (i in seq_along(nom$times)) {
+
+    y <- y - 1
+
+    H0 <- nom$baseline_hazard[i]
+
+    if (!is.finite(H0) ||
+        H0 <= 0) {
+      next
+    }
+
+    points <- nom$point_scale * (
+      log(-log1p(-risk_ticks) / H0) -
+        nom$reference_lp -
+        nom$min_contribution
+    )
+
+    keep <- is.finite(points) &
+      points >= 0 &
+      points <= nom$max_total_points
+
+    months <- round(
+      nom$times[i] / 365.25 * 12
+    )
+
+    draw_axis(
+      y = y,
+
+      label = paste0(
+        months,
+        "-month CIF"
+      ),
+
+      x = points[keep] /
+        nom$max_total_points * 100,
+
+      tick_labels = paste0(
+        risk_ticks[keep] * 100,
+        "%"
+      ),
+
+      alternate = TRUE
+    )
+  }
+
+  graphics::title(
+    main = paste(
+      "Fine-Gray nomogram for",
+      "recommended therapy"
+    ),
+    cex.main = 1
+  )
+
+  invisible(nom)
+}
+
+
+# ============================================================
+# 7. Validate Fine-Gray nomogram calculations
+# ============================================================
+
+validate_fg_nomogram <- function(
+    fg_result,
+    nom,
+    n = 100
+) {
+
+  d <- fg_result$data
+
+  idx <- unique(
+    round(
+      seq(
+        1,
+        nrow(d),
+        length.out = min(n, nrow(d))
+      )
+    )
+  )
+
+  d <- d[idx, , drop = FALSE]
+
+  beta <- fg_result$model$crrFit$coef
+
+  rhs <- stats::delete.response(
+    stats::terms(fg_result$formula)
+  )
+
+  X <- stats::model.matrix(
+    rhs,
+    data = d
+  )
+
+  X <- X[
+    ,
+    names(beta),
+    drop = FALSE
+  ]
+
+  lp <- drop(X %*% beta)
+
+  total_points <- (
+    lp -
+      nom$reference_lp -
+      nom$min_contribution
+  ) * nom$point_scale
+
+  # CIF based on nomogram
+  risk_nomogram <- vapply(
+
+    seq_along(nom$times),
+
+    function(i) {
+      nom$risk_from_points(
+        total_points,
+        i
+      )
+    },
+
+    numeric(nrow(d))
+  )
+
+  risk_nomogram <- matrix(
+    risk_nomogram,
+    nrow = nrow(d),
+    ncol = length(nom$times)
+  )
+
+  # CIF directly from FGR
+  risk_original <- riskRegression::predictRisk(
+    fg_result$model,
+    newdata = d,
+    times = nom$times
+  )
+
+  abs_error <- abs(
+    risk_nomogram - risk_original
+  )
+
+  result <- data.frame(
+    Months = round(
+      nom$times / 365.25 * 12
+    ),
+
+    Mean_absolute_error =
+      colMeans(abs_error),
+
+    Max_absolute_error =
+      apply(abs_error, 2, max)
+  )
+
+  return(result)
+}
+

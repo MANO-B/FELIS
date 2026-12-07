@@ -354,6 +354,9 @@ CGP_benefit_analysis_logic <- function() {
 
         )
 
+        # Clear old nomogram
+        OUTPUT_DATA$CGP_fg_nomogram <- NULL
+
         if (!inherits(fg_result, "error")) {
 
           OUTPUT_DATA$CGP_fg_result <- fg_result
@@ -367,6 +370,32 @@ CGP_benefit_analysis_logic <- function() {
           OUTPUT_DATA$CGP_fg_calibration <-
             fg_result$calibration
 
+          # Create Fine-Gray nomogram
+          fg_nomogram <- tryCatch(
+
+            create_fg_nomogram(
+              fg_result
+            ),
+
+            error = function(e) e
+          )
+
+          OUTPUT_DATA$CGP_fg_nomogram <-
+            fg_nomogram
+
+          OUTPUT_DATA$CGP_fg_nomogram_check <- NULL
+
+          if (!inherits(fg_nomogram, "error")) {
+
+            OUTPUT_DATA$CGP_fg_nomogram_check <-
+              tryCatch(
+                validate_fg_nomogram(
+                  fg_result,
+                  fg_nomogram
+                ),
+                error = function(e) e
+              )
+          }
         }
 
         # ============================================================
@@ -511,6 +540,51 @@ CGP_benefit_analysis_logic <- function() {
                   )
                 }
               ),
+
+              shiny::tags$h4("6. Fine-Gray nomogram"),
+
+              shiny::plotOutput(
+                "figure_CGP_fg_nomogram",
+
+                height = paste0(
+                  180 +
+                    45 * length(fg_result$predictors) +
+                    45 * length(fg_result$times),
+                  "px"
+                )
+              ),
+
+
+              shiny::tags$h4(
+                "7. Nomogram calculation validation"
+              ),
+
+              shiny::tags$pre({
+
+                check <- OUTPUT_DATA$CGP_fg_nomogram_check
+
+                if (is.null(check)) {
+
+                  "Validation not available."
+
+                } else if (inherits(check, "error")) {
+
+                  conditionMessage(check)
+
+                } else {
+
+                  paste(
+                    capture.output(
+                      print(
+                        check,
+                        row.names = FALSE
+                      )
+                    ),
+                    collapse = "\n"
+                  )
+                }
+              }),
+
               size = "l",
               easyClose = TRUE,
 
@@ -3264,6 +3338,30 @@ CGP_benefit_analysis_logic <- function() {
   gc()
 }
 
+# ============================================================
+# Fine-Gray nomogram output
+# ============================================================
+
+output$figure_CGP_fg_nomogram <- shiny::renderPlot({
+
+  nom <- OUTPUT_DATA$CGP_fg_nomogram
+
+  shiny::req(nom)
+
+  shiny::validate(
+    shiny::need(
+      !inherits(nom, "error"),
+      if (inherits(nom, "error")) {
+        conditionMessage(nom)
+      } else {
+        ""
+      }
+    )
+  )
+
+  plot_fg_nomogram(nom)
+
+}, res = 110)
 
 
 # データを切り替える reactive
