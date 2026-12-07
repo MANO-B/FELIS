@@ -551,11 +551,11 @@ survival_CGP_analysis_logic <- function() {
 output$figure_survival_treatment_reach_1 = renderGirafe({
   Data_clean <- ID_select_surv_CGP()
   req(Data_clean)
-  if(nrow(Data_clean) > 0 & sum(Data_clean$EP_treat) > 0){
+  if(nrow(Data_clean) > 0 & sum(Data_clean$event_type == 1L) > 0){
     # 競合リスク解析（cumulative incidence function）
     cif_result <- cuminc(
       ftime = Data_clean$time_to_event/365.25*12,
-      fstatus = Data_clean$event,
+      fstatus = Data_clean$event_type,
       cencode = 0  # 打ち切りコード
     )
     # 治療到達の累積発生率を取得
@@ -670,7 +670,7 @@ output$figure_survival_treatment_reach_1 = renderGirafe({
 output$figure_survival_treatment_reach_2 = renderGirafe({
   Data_clean <- ID_select_surv_CGP()
   req(Data_clean)
-  if(nrow(Data_clean) > 0 & sum(Data_clean$EP_treat) > 0){
+  if(nrow(Data_clean) > 0 & sum(Data_clean$event_type == 1L) > 0){
     # 競合リスク解析（cumulative incidence function）
     cif_result <- cuminc(
       ftime = Data_clean$time_to_event/365.25*12,
@@ -709,10 +709,10 @@ output$figure_survival_treatment_reach_2 = renderGirafe({
                             vjust = -1.5, hjust = 0.5, size = 3.5, color = "red", fontface = "bold") +
       labs(
         title = "Cumulative treatment reach rate (considering competitive risk)",
-        subtitle = paste0("Total cases: ", nrow(Data_clean),", Treated cases: ", sum(Data_clean$EP_treat == 1), " ",
-                          sprintf("(%.1f%%)", sum(Data_clean$EP_treat == 1)/nrow(Data_clean)*100),
-                          ", Death: ", sum(Data_clean$censor == 1), " ",
-                          sprintf("(%.1f%%)", sum(Data_clean$censor == 1)/nrow(Data_clean)*100),
+        subtitle = paste0("Total cases: ", nrow(Data_clean),", Treated cases: ", sum(Data_clean$event_type == 1L), " ",
+                          sprintf("(%.1f%%)", sum(Data_clean$event_type == 1L)/nrow(Data_clean)*100),
+                          ", Death: ", sum(Data_clean$event_type == 2L), " ",
+                          sprintf("(%.1f%%)", sum(Data_clean$event_type == 2L)/nrow(Data_clean)*100),
                           "\nMedian observation: ", sprintf("%.1f", median(Data_clean$time_enroll_final)/365.25*12), " months"),
         x = "Months after CGP test",
         y = "Cumulative treatment reach rate (%)",
@@ -870,24 +870,17 @@ ID_select_surv_CGP = reactive({
   }
 
   # フィルタされたデータを返す
-  return(Data_survival_interactive %>%
-           dplyr::filter(C.CAT調査結果.基本項目.ハッシュID %in% ID_1) %>%
-           dplyr::mutate(
-             time_enroll_treat = case_when(
-               time_enroll_treat <= 0 & EP_treat == 1 ~ time_enroll_final/2,
-               !is.na(time_enroll_treat) & EP_treat == 1 ~ time_enroll_treat,
-               is.na(time_enroll_treat) & EP_treat == 1 ~ time_enroll_final/2,
-               TRUE ~ time_enroll_final
-             ),
-             # イベントタイプの定義：0=打ち切り, 1=治療, 2=死亡
-             event_type = case_when(
-               EP_treat == 1 ~ 1,           # 治療あり
-               censor == 1 ~ 2,             # 死亡
-               TRUE ~ 0                     # 打ち切り
-             ),
-             # 時間変数の設定（治療ありの場合は治療までの時間、そうでなければ観察終了時間）
-             time_to_event = ifelse(EP_treat == 1, time_enroll_treat, time_enroll_final)
-           )
+  return(
+    Data_survival_interactive %>%
+      dplyr::filter(
+        C.CAT調査結果.基本項目.ハッシュID %in% ID_1
+      ) %>%
+      prepare_competing_risk_data() %>%
+      dplyr::filter(cr_valid) %>%
+      dplyr::mutate(
+        event_type = cr_status,
+        time_to_event = cr_time
+      )
   )
 })
 
@@ -1014,7 +1007,7 @@ output$figure_survival_CGP_1 = renderPlot({
   Data_survival <- rbind(Data_survival_1, Data_survival_2)
 
   if(!all(is.null(input$propensity_survival_CGP))) {
-    Data_survival$Group_0_1 =　Data_survival$Group - 1
+    Data_survival$Group_0_1 = Data_survival$Group - 1
     formula_PS = formula(
       paste0("Group_0_1 ~", paste(input$propensity_survival_CGP, collapse = "+"))
     )

@@ -660,13 +660,34 @@ Data_case_raw_pre =  reactive({
     clin_tmp = left_join(clin_tmp, Data_survival, by="C.CAT調査結果.基本項目.ハッシュID")
 
     Data_survival = clin_tmp %>%
-      dplyr::mutate(final_observe = case_when(
-        症例.転帰情報.死亡日 != "" & !is.na(症例.転帰情報.死亡日) & 症例.転帰情報.死亡日 != "           " ~ 症例.転帰情報.死亡日,
-        症例.転帰情報.最終生存確認日 != "" & 症例.転帰情報.最終生存確認日 != "           " & !is.na(症例.転帰情報.最終生存確認日) ~ 症例.転帰情報.最終生存確認日,
-        症例.EP後レジメン情報.投与終了日 != "" & !is.na(症例.EP後レジメン情報.投与終了日) & 症例.EP後レジメン情報.投与終了日 != "           " ~ 症例.EP後レジメン情報.投与終了日,
-        症例.EP後レジメン情報.投与開始日 != "" & !is.na(症例.EP後レジメン情報.投与開始日) & 症例.EP後レジメン情報.投与開始日 != "           " ~ 症例.EP後レジメン情報.投与開始日,
-        症例.管理情報.登録日 != "" & !is.na(症例.管理情報.登録日) & 症例.管理情報.登録日 != "           " ~ 症例.管理情報.登録日,
-        TRUE ~ NA_character_))
+      dplyr::mutate(
+        death_date = as.Date(
+          trimws(症例.転帰情報.死亡日)
+        ),
+        final_observe = pmax(
+          as.Date(trimws(症例.転帰情報.最終生存確認日)),
+          as.Date(trimws(症例.EP後レジメン情報.投与終了日)),
+          as.Date(trimws(症例.EP後レジメン情報.投与開始日)),
+          as.Date(trimws(症例.管理情報.登録日)),
+          na.rm = TRUE
+        )
+      ) %>%
+      dplyr::group_by(
+        C.CAT調査結果.基本項目.ハッシュID
+      ) %>%
+      dplyr::summarise(
+        censor = as.integer(any(!is.na(death_date))),
+
+        final_observe = if (any(!is.na(death_date))) {
+          max(death_date, na.rm = TRUE)
+        } else if (any(!is.na(final_observe))) {
+          max(final_observe, na.rm = TRUE)
+        } else {
+          as.Date(NA_character_)
+        },
+
+        .groups = "drop"
+      )
     Data_survival = Data_survival %>%
       dplyr::mutate(censor = case_when(
         症例.転帰情報.死亡日 != ""  & !is.na(症例.転帰情報.死亡日) & 症例.転帰情報.死亡日 != "           " ~ 1,

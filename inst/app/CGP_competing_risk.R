@@ -53,6 +53,26 @@ prepare_competing_risk_data <- function(data) {
       )
     ) %>%
 
+    # Correct follow-up time using documented treatment dates
+    dplyr::mutate(
+
+      cr_followup_extended =
+        cr_treat == 1L &
+        cr_death == 0L &
+        is.finite(cr_treat_time) &
+        is.finite(cr_final_time) &
+        cr_treat_time >= 0 &
+        cr_final_time >= 0 &
+        cr_treat_time > cr_final_time,
+
+      cr_final_time = dplyr::if_else(
+        cr_followup_extended %in% TRUE,
+        cr_treat_time,
+        cr_final_time
+      )
+
+    ) %>%
+
     # Check data quality
     dplyr::mutate(
       cr_exclusion_reason = dplyr::case_when(
@@ -160,6 +180,11 @@ summarize_competing_risk_data <- function(data) {
 
       N_censored = sum(
         cr_status == 0L,
+        na.rm = TRUE
+      ),
+
+      N_followup_extended = sum(
+        cr_followup_extended,
         na.rm = TRUE
       ),
 
