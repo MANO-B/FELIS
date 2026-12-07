@@ -441,7 +441,7 @@ fit_fg_model <- function(
   # Model formula
   formula_fg <- stats::reformulate(
     termlabels = predictors_used,
-    response = "prodlim::Hist(cr_time, cr_status)"
+    response = "Hist(cr_time, cr_status)"
   )
 
   # Fine-Gray regression
