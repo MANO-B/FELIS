@@ -93,6 +93,8 @@ Imports:
     rstan,
     maftools,
     ComplexHeatmap,
+    riskRegression,
+    prodlim,
     drawProteins
 Roxygen: list(markdown = TRUE)
 RoxygenNote: 7.3.3

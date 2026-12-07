@@ -252,3 +252,211 @@ estimate_treatment_cif <- function(
   )
 }
 
+
+# ============================================================
+# 4. Fine-Gray regression
+# ============================================================
+
+fit_fg_model <- function(
+    data,
+    predictors,
+    times = c(3, 6, 12, 24) * 365.25 / 12
+) {
+
+  # Check required packages
+  for (pkg in c("riskRegression", "prodlim")) {
+    if (!requireNamespace(pkg, quietly = TRUE)) {
+      stop("Package not installed: ", pkg)
+    }
+  }
+
+  # Check predictor names
+  missing_predictors <- setdiff(
+    predictors,
+    names(data)
+  )
+
+  if (length(missing_predictors) > 0) {
+    stop(
+      "Missing predictors: ",
+      paste(missing_predictors, collapse = ", ")
+    )
+  }
+
+  # Exclude invalid competing risk observations
+  d <- data %>%
+    dplyr::filter(cr_valid) %>%
+    dplyr::select(
+      dplyr::all_of(
+        c("cr_time", "cr_status", predictors)
+      )
+    ) %>%
+    as.data.frame()
+
+  N_valid <- nrow(d)
+
+  # Complete-case analysis
+  d <- d[stats::complete.cases(d), , drop = FALSE]
+
+  N_complete <- nrow(d)
+
+  # Convert categorical predictors to factors
+  for (v in predictors) {
+    if (is.character(d[[v]]) ||
+        is.logical(d[[v]])) {
+      d[[v]] <- factor(d[[v]])
+    }
+  }
+
+  d <- droplevels(d)
+
+  # Remove predictors without variation
+  predictors_used <- predictors[
+    vapply(
+      predictors,
+      function(v) {
+        length(unique(d[[v]])) > 1L
+      },
+      logical(1)
+    )
+  ]
+
+  predictors_removed <- setdiff(
+    predictors,
+    predictors_used
+  )
+
+  if (length(predictors_used) == 0L) {
+    stop("No usable predictors.")
+  }
+
+  if (!any(d$cr_status == 1L)) {
+    stop("No recommended therapy events.")
+  }
+
+  if (!any(d$cr_status == 2L)) {
+    stop("No competing death events.")
+  }
+
+  # Model formula
+  formula_fg <- stats::reformulate(
+    termlabels = predictors_used,
+    response = "prodlim::Hist(cr_time, cr_status)"
+  )
+
+  # Fine-Gray regression
+  fit <- riskRegression::FGR(
+    formula = formula_fg,
+    data = d,
+    cause = 1
+  )
+
+  fg <- fit$crrFit
+
+  if (!isTRUE(fg$converged)) {
+    stop("Fine-Gray regression did not converge.")
+  }
+
+  # Extract coefficients
+  beta <- fg$coef
+
+  se <- sqrt(diag(fg$var))
+
+  results <- data.frame(
+    Variable = names(beta),
+    Coefficient = unname(beta),
+    SE = unname(se),
+    sHR = unname(exp(beta)),
+    CI_lower = unname(exp(beta - 1.96 * se)),
+    CI_upper = unname(exp(beta + 1.96 * se)),
+    p_value = unname(
+      2 * stats::pnorm(
+        -abs(beta / se)
+      )
+    ),
+    row.names = NULL
+  )
+
+  # FDR correction
+  results$q_value <- stats::p.adjust(
+    results$p_value,
+    method = "BH"
+  )
+
+  # Predicted cumulative incidence
+  predicted_risk <- riskRegression::predictRisk(
+    fit,
+    newdata = d,
+    times = times
+  )
+
+  colnames(predicted_risk) <- paste0(
+    "Risk_",
+    round(times / 365.25 * 12),
+    "m"
+  )
+
+  # Observed cumulative incidence
+  cif <- cmprsk::cuminc(
+    ftime = d$cr_time,
+    fstatus = d$cr_status,
+    cencode = 0
+  )
+
+  cif_at_times <- cmprsk::timepoints(
+    cif,
+    times = times
+  )
+
+  observed <- as.numeric(
+    cif_at_times$est["1 1", ]
+  )
+
+  # Apparent calibration at population level
+  calibration_summary <- data.frame(
+    Months = round(times / 365.25 * 12),
+    Observed = observed,
+    Predicted = colMeans(predicted_risk),
+    Difference = colMeans(predicted_risk) - observed,
+    row.names = NULL
+  )
+
+  # Number of observations and events
+  sample_summary <- data.frame(
+    Item = c(
+      "Valid competing risk observations",
+      "Complete cases",
+      "Excluded due to missing predictors",
+      "Recommended therapy",
+      "Death before therapy",
+      "Right censoring",
+      "Predictors used"
+    ),
+    N = c(
+      N_valid,
+      N_complete,
+      N_valid - N_complete,
+      sum(d$cr_status == 1L),
+      sum(d$cr_status == 2L),
+      sum(d$cr_status == 0L),
+      length(predictors_used)
+    )
+  )
+
+  return(
+    list(
+      model = fit,
+      formula = formula_fg,
+      coefficients = results,
+      predicted_risk = predicted_risk,
+      calibration = calibration_summary,
+      summary = sample_summary,
+      predictors = predictors_used,
+      removed_predictors = predictors_removed,
+      data = d,
+      times = times,
+      cif = cif
+    )
+  )
+}
+

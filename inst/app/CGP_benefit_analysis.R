@@ -131,6 +131,28 @@ CGP_benefit_analysis_logic <- function() {
           dplyr::distinct(Tumor_Sample_Barcode, Hugo_Symbol, .keep_all = T)
         Gene_list = unique(names(sort(table(Data_MAF_target$Hugo_Symbol),
                                       decreasing = T)))
+
+        # ============================================================
+        # Competing risk data for Outcome 3
+        # ============================================================
+
+        Data_outcome3 <- Data_case_target %>%
+          prepare_competing_risk_data() %>%
+          dplyr::transmute(
+            ID = C.CAT調査結果.基本項目.ハッシュID,
+            cr_time,
+            cr_status,
+            cr_valid,
+            cr_exclusion_reason
+          )
+
+        # Check patient ID uniqueness
+        if (anyDuplicated(Data_outcome3$ID) > 0L) {
+          stop(
+            "Duplicated patient IDs in competing risk data."
+          )
+        }
+
         if(length(Data_case_target$censor[is.na(Data_case_target$censor)])> 0){
           Data_case_target$censor[is.na(Data_case_target$censor)] = 0
         }
@@ -242,6 +264,260 @@ CGP_benefit_analysis_logic <- function() {
             TRUE ~ Histology_dummy
           )
         )
+
+        # ============================================================
+        # Fine-Gray model: predictor preparation
+        # ============================================================
+
+        fg_predictors <- c(
+          "Age",
+          "Sex",
+          "Histology",
+          "PS",
+          "Panel",
+          "Lymph_met",
+          "Brain_met",
+          "Lung_met",
+          "Bone_met",
+          "Liver_met",
+          "Smoking_history",
+          "Alcoholic_history",
+          "time_diagnosis_enroll",
+          "Lines",
+          "Best_effect"
+        )
+
+        # Optional biomarkers
+        if (input$HER2 != "No") {
+          fg_predictors <- c(
+            fg_predictors,
+            "HER2_IHC"
+          )
+        }
+
+        if (input$MSI != "No") {
+          fg_predictors <- c(
+            fg_predictors,
+            "MSI_PCR"
+          )
+        }
+
+        if (input$MMR != "No") {
+          fg_predictors <- c(
+            fg_predictors,
+            "MMR_IHC"
+          )
+        }
+
+        fg_predictors <- intersect(
+          fg_predictors,
+          names(Data_forest)
+        )
+
+        # Create model dataset
+        Data_fg <- Data_forest %>%
+          dplyr::select(
+            ID,
+            dplyr::all_of(fg_predictors)
+          ) %>%
+          dplyr::left_join(
+            Data_outcome3,
+            by = "ID"
+          )
+
+        # ============================================================
+        # Fine-Gray regression: model fitting
+        # ============================================================
+
+        # Clear results from previous analysis
+        OUTPUT_DATA$CGP_fg_result <- NULL
+        OUTPUT_DATA$CGP_fg_model <- NULL
+        OUTPUT_DATA$CGP_fg_coefficients <- NULL
+        OUTPUT_DATA$CGP_fg_calibration <- NULL
+
+        fg_result <- tryCatch(
+
+          shiny::withProgress(
+            message = "Fine-Gray regression",
+            detail = "Estimating treatment reach probability",
+            value = 0.3,
+            {
+              fit_fg_model(
+                data = Data_fg,
+                predictors = fg_predictors
+              )
+            }
+          ),
+
+          error = function(e) e
+
+        )
+
+        if (!inherits(fg_result, "error")) {
+
+          OUTPUT_DATA$CGP_fg_result <- fg_result
+
+          OUTPUT_DATA$CGP_fg_model <-
+            fg_result$model
+
+          OUTPUT_DATA$CGP_fg_coefficients <-
+            fg_result$coefficients
+
+          OUTPUT_DATA$CGP_fg_calibration <-
+            fg_result$calibration
+
+        }
+
+        # ============================================================
+        # Fine-Gray regression: Shiny diagnostic modal
+        # ============================================================
+
+        if (inherits(fg_result, "error")) {
+
+          shiny::showModal(
+            shiny::modalDialog(
+              title = "Fine-Gray regression: Error",
+
+              shiny::tags$pre(
+                conditionMessage(fg_result)
+              ),
+
+              size = "l",
+              easyClose = TRUE,
+              footer = shiny::modalButton("Close")
+            )
+          )
+
+        } else {
+
+          fg_table <- fg_result$coefficients %>%
+            dplyr::mutate(
+              sHR = round(sHR, 3),
+
+              CI = sprintf(
+                "%.3f - %.3f",
+                CI_lower,
+                CI_upper
+              ),
+
+              p_value = format.pval(
+                p_value,
+                digits = 3,
+                eps = 0.001
+              ),
+
+              q_value = format.pval(
+                q_value,
+                digits = 3,
+                eps = 0.001
+              )
+            ) %>%
+            dplyr::select(
+              Variable,
+              sHR,
+              CI,
+              p_value,
+              q_value
+            )
+
+          fg_calibration_table <- fg_result$calibration %>%
+            dplyr::mutate(
+              Observed = round(Observed * 100, 2),
+              Predicted = round(Predicted * 100, 2),
+              Difference = round(Difference * 100, 2)
+            )
+
+          shiny::showModal(
+            shiny::modalDialog(
+
+              title = "Fine-Gray regression: Outcome 3",
+
+              shiny::tags$h4("1. Sample summary"),
+
+              shiny::tags$pre(
+                paste(
+                  capture.output(
+                    print(
+                      fg_result$summary,
+                      row.names = FALSE
+                    )
+                  ),
+                  collapse = "\n"
+                )
+              ),
+
+              shiny::tags$h4("2. Model formula"),
+
+              shiny::tags$pre(
+                paste(
+                  deparse(fg_result$formula),
+                  collapse = "\n"
+                )
+              ),
+
+              shiny::tags$h4("3. Regression results"),
+
+              shiny::tags$div(
+                style = paste(
+                  "max-height: 400px;",
+                  "overflow-y: auto;",
+                  "overflow-x: auto;"
+                ),
+
+                shiny::tags$pre(
+                  paste(
+                    capture.output(
+                      print(
+                        fg_table,
+                        row.names = FALSE
+                      )
+                    ),
+                    collapse = "\n"
+                  )
+                )
+              ),
+
+              shiny::tags$h4(
+                "4. Observed vs predicted CIF (%)"
+              ),
+
+              shiny::tags$pre(
+                paste(
+                  capture.output(
+                    print(
+                      fg_calibration_table,
+                      row.names = FALSE
+                    )
+                  ),
+                  collapse = "\n"
+                )
+              ),
+
+              shiny::tags$h4("5. Removed predictors"),
+
+              shiny::tags$pre(
+                if (
+                  length(
+                    fg_result$removed_predictors
+                  ) == 0L
+                ) {
+                  "None"
+                } else {
+                  paste(
+                    fg_result$removed_predictors,
+                    collapse = ", "
+                  )
+                }
+              ),
+
+              size = "l",
+              easyClose = TRUE,
+
+              footer = shiny::modalButton("Close")
+            )
+          )
+        }
+
         oncogenic_genes = Data_MAF_target %>%
           dplyr::select(Tumor_Sample_Barcode, Hugo_Symbol) %>%
           dplyr::distinct() %>%
