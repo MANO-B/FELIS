@@ -75,6 +75,9 @@ ui <- dashboardPage(
                menuSubItem("Odds ratio", tabName = "FactorsleadingtoTreatmentpre-CGPOddsratio", icon = icon("angle-right")),
                menuSubItem("Decision curve", tabName = "FactorsleadingtoTreatmentdecisioncurve", icon = icon("angle-right")),
                menuSubItem("ROC curve of nomogram", tabName = "ROCnomogram", icon = icon("angle-right")),
+               menuSubItem("Competing risks analysis",
+                           tabName = "CGP_competing_risk",
+                           icon = icon("angle-right")),
                hr(),
                p("Prediction for your data"),
                menuSubItem("Input data", tabName = "Input_data", icon = icon("th")),
@@ -1144,6 +1147,44 @@ ui <- dashboardPage(
               br(),
               br(),
               hr()
+      ),
+
+      tabItem(
+        tabName = "CGP_competing_risk",
+
+        h3("Competing risks analysis: Outcome 3"),
+
+        h6(
+          paste(
+            "Fine-Gray regression and competing risks",
+            "random forest were used to predict",
+            "the cumulative incidence of receiving",
+            "CGP-recommended therapy, accounting for",
+            "death before treatment as a competing event."
+          )
+        ),
+
+        hr(),
+
+        fluidRow(
+
+          column(
+            6,
+            actionButton(
+              "CGP_competing_risk_open_settings",
+              "Analysis settings / Reload",
+              icon = icon("cog")
+            )
+          )
+        ),
+
+        hr(),
+
+        uiOutput(
+          "CGP_competing_risk_results"
+        ),
+
+        hr()
       ),
       tabItem("FactorsleadingtoTreatmentpre-CGPNomogram",
               h6("Figure. Based on clinical information, a nomogram was developed to predict treatment reach. The nomogram was created with the lrm function of the rms package for R with a setting of penalty=1. Nagelkerke R2 was calculated with blorr package for R. Possible sampling bias was corrected with 500-time bootstrap sampling and then concordance index was estimated. Best_effect: the best treatment effect of CTx before CGP."),

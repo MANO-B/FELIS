@@ -4289,3 +4289,294 @@ calculate_cr_ceac <- function(
 }
 
 
+# ============================================================
+# 30. Create compact Fine-Gray prediction model
+# ============================================================
+
+create_fg_prediction_model <- function(
+    fg_result
+) {
+
+  fit <- fg_result$model$crrFit
+
+  d <- fg_result$data
+
+  predictors <- fg_result$predictors
+
+  formula_x <- stats::reformulate(
+    predictors
+  )
+
+  mf <- stats::model.frame(
+    formula_x,
+    data = d,
+    na.action = stats::na.fail
+  )
+
+  X <- stats::model.matrix(
+    formula_x,
+    data = mf
+  )
+
+  X <- X[
+    ,
+    colnames(X) != "(Intercept)",
+    drop = FALSE
+  ]
+
+  beta <- fit$coef
+
+  if (!all(
+    names(beta) %in% colnames(X)
+  )) {
+    stop(
+      "Fine-Gray coefficient names ",
+      "do not match model matrix."
+    )
+  }
+
+  xlevels <- lapply(
+
+    mf[
+      vapply(
+        mf,
+        is.factor,
+        logical(1)
+      )
+    ],
+
+    levels
+  )
+
+  return(
+    list(
+
+      version = 1L,
+
+      model_type = "Fine-Gray",
+
+      predictors = predictors,
+
+      formula_x = formula_x,
+
+      coefficients = beta,
+
+      baseline_time = fit$uftime,
+
+      baseline_cumhaz =
+        cumsum(fit$bfitj),
+
+      xlevels = xlevels,
+
+      contrasts = attr(
+        X,
+        "contrasts"
+      ),
+
+      times = fg_result$times
+    )
+  )
+}
+
+
+# ============================================================
+# 31. Predict from compact Fine-Gray model
+# ============================================================
+
+predict_fg_compact <- function(
+    model,
+    newdata,
+    times = model$times
+) {
+
+  d <- as.data.frame(newdata)
+
+  missing_predictors <- setdiff(
+    model$predictors,
+    names(d)
+  )
+
+  if (length(missing_predictors) > 0L) {
+    stop(
+      "Missing predictors: ",
+      paste(
+        missing_predictors,
+        collapse = ", "
+      )
+    )
+  }
+
+  d <- d[
+    ,
+    model$predictors,
+    drop = FALSE
+  ]
+
+  # Restore factor levels
+  for (v in names(model$xlevels)) {
+
+    lev <- model$xlevels[[v]]
+
+    unseen <- setdiff(
+      unique(as.character(d[[v]])),
+      lev
+    )
+
+    if (length(unseen) > 0L) {
+      stop(
+        "Unseen category in ",
+        v,
+        ": ",
+        paste(
+          unseen,
+          collapse = ", "
+        )
+      )
+    }
+
+    d[[v]] <- factor(
+      as.character(d[[v]]),
+      levels = lev
+    )
+  }
+
+  if (anyNA(d)) {
+    stop("Missing predictor values.")
+  }
+
+  # Design matrix
+  X <- stats::model.matrix(
+    model$formula_x,
+    data = d,
+    contrasts.arg = model$contrasts
+  )
+
+  beta <- model$coefficients
+
+  if (!all(
+    names(beta) %in% colnames(X)
+  )) {
+    stop(
+      "Prediction model matrix ",
+      "does not match coefficients."
+    )
+  }
+
+  X <- X[
+    ,
+    names(beta),
+    drop = FALSE
+  ]
+
+  lp <- as.numeric(
+    X %*% beta
+  )
+
+  # Baseline cumulative subdistribution hazard
+  idx <- findInterval(
+    times,
+    model$baseline_time
+  )
+
+  H0 <- c(
+    0,
+    model$baseline_cumhaz
+  )[idx + 1L]
+
+  # Cumulative incidence
+  risk <- -expm1(
+    -outer(
+      exp(lp),
+      H0,
+      "*"
+    )
+  )
+
+  colnames(risk) <- paste0(
+    "Risk_",
+    round(times / 365.25 * 12),
+    "m"
+  )
+
+  if (
+    any(!is.finite(risk)) ||
+    any(risk < 0 | risk > 1)
+  ) {
+    stop("Invalid predicted risk.")
+  }
+
+  return(risk)
+}
+
+
+# ============================================================
+# 32. Validate compact Fine-Gray prediction model
+# ============================================================
+
+validate_fg_compact <- function(
+    fg_result,
+    compact_model,
+    n = 1000L,
+    seed = 12345L
+) {
+
+  d <- fg_result$data
+
+  set.seed(seed)
+
+  idx <- sample.int(
+    nrow(d),
+    size = min(n, nrow(d))
+  )
+
+  newdata <- d[
+    idx,
+    ,
+    drop = FALSE
+  ]
+
+  times <- fg_result$times
+
+  reference <- riskRegression::predictRisk(
+    fg_result$model,
+    newdata = newdata,
+    times = times,
+    cause = 1
+  )
+
+  compact <- predict_fg_compact(
+    compact_model,
+    newdata = newdata,
+    times = times
+  )
+
+  if (!identical(
+    dim(reference),
+    dim(compact)
+  )) {
+    stop("Prediction dimensions differ.")
+  }
+
+  error <- abs(
+    reference - compact
+  )
+
+  data.frame(
+
+    Months = round(
+      times / 365.25 * 12
+    ),
+
+    N = nrow(newdata),
+
+    Mean_absolute_error =
+      colMeans(error),
+
+    Max_absolute_error =
+      apply(error, 2, max),
+
+    Passed =
+      apply(error, 2, max) < 1e-10
+  )
+}
+

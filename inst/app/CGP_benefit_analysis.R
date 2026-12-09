@@ -1,6 +1,7 @@
 CGP_benefit_analysis_logic <- function() {
   analysis_env <- new.env()
   clear_reactive_data(OUTPUT_DATA)
+  OUTPUT_DATA$CGP_competing_risk_ui <- NULL
   gc()
   with(analysis_env, {
     withProgress(message = sample(nietzsche)[1], {
@@ -335,6 +336,9 @@ CGP_benefit_analysis_logic <- function() {
         OUTPUT_DATA$CGP_fg_model <- NULL
         OUTPUT_DATA$CGP_fg_coefficients <- NULL
         OUTPUT_DATA$CGP_fg_calibration <- NULL
+        OUTPUT_DATA$CGP_fg_compact <- NULL
+        OUTPUT_DATA$CGP_fg_compact_check <- NULL
+        OUTPUT_DATA$CGP_fg_compact_error <- NULL
 
         fg_result <- tryCatch(
 
@@ -363,6 +367,52 @@ CGP_benefit_analysis_logic <- function() {
 
           OUTPUT_DATA$CGP_fg_model <-
             fg_result$model
+
+
+          # ============================================================
+          # Create compact Fine-Gray model for individual prediction
+          # ============================================================
+
+          compact_result <- tryCatch({
+
+            compact_model <-
+              create_fg_prediction_model(
+                fg_result
+              )
+
+            compact_check <-
+              validate_fg_compact(
+                fg_result = fg_result,
+                compact_model = compact_model,
+                n = 1000L
+              )
+
+            if (!all(compact_check$Passed)) {
+              stop(
+                "Compact prediction validation failed."
+              )
+            }
+
+            list(
+              model = compact_model,
+              check = compact_check
+            )
+
+          }, error = function(e) e)
+
+          if (inherits(compact_result, "error")) {
+
+            OUTPUT_DATA$CGP_fg_compact_error <-
+              conditionMessage(compact_result)
+
+          } else {
+
+            OUTPUT_DATA$CGP_fg_compact <-
+              compact_result$model
+
+            OUTPUT_DATA$CGP_fg_compact_check <-
+              compact_result$check
+          }
 
           OUTPUT_DATA$CGP_fg_coefficients <-
             fg_result$coefficients
@@ -916,24 +966,23 @@ CGP_benefit_analysis_logic <- function() {
 
 
         # ============================================================
-        # Fine-Gray regression: Shiny diagnostic modal
+        # Fine-Gray regression: Shiny results UI
         # ============================================================
 
         if (inherits(fg_result, "error")) {
 
-          shiny::showModal(
-            shiny::modalDialog(
-              title = "Fine-Gray regression: Error",
+          OUTPUT_DATA$CGP_competing_risk_ui <-
+            shiny::tagList(
 
-              shiny::tags$pre(
-                conditionMessage(fg_result)
+              shiny::tags$h4(
+                "Fine-Gray regression: Error"
               ),
 
-              size = "l",
-              easyClose = TRUE,
-              footer = shiny::modalButton("Close")
+              shiny::tags$pre(
+                conditionMessage(fg_result),
+                style = "color: red;"
+              )
             )
-          )
 
         } else {
 
@@ -974,13 +1023,9 @@ CGP_benefit_analysis_logic <- function() {
               Difference = round(Difference * 100, 2)
             )
 
-          shiny::showModal(
-            shiny::modalDialog(
-
-              title = "Fine-Gray regression: Outcome 3",
-
+          OUTPUT_DATA$CGP_competing_risk_ui <-
+            shiny::tagList(
               shiny::tags$h4("1. Sample summary"),
-
               shiny::tags$pre(
                 paste(
                   capture.output(
@@ -2112,18 +2157,102 @@ CGP_benefit_analysis_logic <- function() {
                       shiny::plotOutput(
                         "figure_CGP_cr_PSA_NMB",
                         height = "500px"
-                      )
+                      ),
+
+                      shiny::tags$h4(
+                        "15. Compact Fine-Gray prediction model"
+                      ),
+
+                      if (!is.null(
+                        OUTPUT_DATA$CGP_fg_compact_error
+                      )) {
+
+                        shiny::tags$pre(
+                          OUTPUT_DATA$CGP_fg_compact_error
+                        )
+
+                      } else if (is.null(
+                        OUTPUT_DATA$CGP_fg_compact
+                      )) {
+
+                        shiny::tags$p(
+                          "Compact model unavailable."
+                        )
+
+                      } else {
+
+                        z <- OUTPUT_DATA$CGP_fg_compact
+
+                        shiny::tagList(
+
+                          shiny::tags$h5(
+                            "15.1. Model summary"
+                          ),
+
+                          shiny::tags$pre(
+                            paste(
+                              capture.output(
+                                print(
+                                  data.frame(
+
+                                    Item = c(
+                                      "Predictors",
+                                      "Coefficients",
+                                      "Baseline time points",
+                                      "Object size (KB)"
+                                    ),
+
+                                    Value = c(
+                                      length(z$predictors),
+                                      length(z$coefficients),
+                                      length(z$baseline_time),
+                                      as.numeric(
+                                        object.size(z)
+                                      ) / 1024
+                                    )
+                                  ),
+                                  row.names = FALSE
+                                )
+                              ),
+                              collapse = "\n"
+                            )
+                          ),
+
+                          shiny::tags$h5(
+                            "15.2. Prediction validation"
+                          ),
+
+                          shiny::tags$pre(
+                            paste(
+                              capture.output(
+                                print(
+                                  OUTPUT_DATA$CGP_fg_compact_check,
+                                  row.names = FALSE
+                                )
+                              ),
+                              collapse = "\n"
+                            )
+                          ),
+
+                          shiny::tags$h5(
+                            "15.3. Required predictor categories"
+                          ),
+
+                          shiny::tags$pre(
+                            paste(
+                              capture.output(
+                                print(z$xlevels)
+                              ),
+                              collapse = "\n"
+                            )
+                          )
+                        )
+                      }
                     )
                   }
                 )
-              },
-
-              size = "l",
-              easyClose = TRUE,
-
-              footer = shiny::modalButton("Close")
+              }
             )
-          )
         }
 
         oncogenic_genes = Data_MAF_target %>%
@@ -6376,3 +6505,51 @@ output$figure_survival_CGP_7 <- render_gt({
     }
   })
 })
+
+
+# ============================================================
+# Competing risks analysis results UI
+# ============================================================
+
+output$CGP_competing_risk_results <-
+  shiny::renderUI({
+
+    z <- OUTPUT_DATA$CGP_competing_risk_ui
+
+    if (is.null(z)) {
+
+      return(
+        shiny::tags$p(
+          paste(
+            "No competing risks analysis results.",
+            "Please run CGP benefit analysis",
+            "from the Nomogram tab."
+          )
+        )
+      )
+    }
+
+    shiny::tags$div(
+      style = "width: 100%; overflow-x: auto;",
+      z
+    )
+  })
+
+
+# ============================================================
+# Navigate to existing analysis settings
+# ============================================================
+
+shiny::observeEvent(
+  input$CGP_competing_risk_open_settings,
+  {
+
+    shinydashboard::updateTabItems(
+      session,
+      inputId = "tabs",
+      selected =
+        "FactorsleadingtoTreatmentpre-CGPNomogram"
+    )
+  }
+)
+
