@@ -3045,6 +3045,7 @@ calculate_cr_tradeoff <- function(
 
   # Overall CIF
 
+
   # Fixed overall event probability
   overall_cif <- dca_data$overall_cif_ipcw
 
@@ -3054,11 +3055,9 @@ calculate_cr_tradeoff <- function(
 
   # Weighted confusion matrix
   TP <- sum(d$IPCW_event[selected])
-
   FN <- sum(d$IPCW_event[!selected])
 
   FP <- sum(d$IPCW_nonevent[selected])
-
   TN <- sum(d$IPCW_nonevent[!selected])
 
   # Weighted probability of selection
@@ -3077,41 +3076,7 @@ calculate_cr_tradeoff <- function(
     NA_real_
   }
 
-  # Verify fixed reference
-  if (
-    abs(TP + FN - overall_cif) > 1e-10
-  ) {
-    stop("Inconsistent overall event probability.")
-  }
-
-
-  # Expected confusion matrix proportions
-  TP <- if (N_selected > 0L) {
-    q * cif_selected
-  } else {
-    0
-  }
-
-  FP <- if (N_selected > 0L) {
-    q * (1 - cif_selected)
-  } else {
-    0
-  }
-
-  FN <- if (N_not_selected > 0L) {
-    (1 - q) * cif_not_selected
-  } else {
-    0
-  }
-
-  TN <- if (N_not_selected > 0L) {
-    (1 - q) * (1 - cif_not_selected)
-  } else {
-    0
-  }
-
   # Classification metrics
-  # Sensitivity and missed event rate
   sensitivity <- if (overall_cif > 0) {
     TP / overall_cif
   } else {
@@ -3128,6 +3093,21 @@ calculate_cr_tradeoff <- function(
     TN / (1 - overall_cif)
   } else {
     NA_real_
+  }
+
+  # Final consistency checks
+  tol <- 1e-10
+
+  stopifnot(
+    abs(TP + FN - overall_cif) < tol,
+    abs(FP + TN - (1 - overall_cif)) < tol,
+    abs(TP + FP + FN + TN - 1) < tol
+  )
+
+  if (overall_cif > 0) {
+    stopifnot(
+      abs(sensitivity + missed_rate - 1) < tol
+    )
   }
 
   # Decision curve
@@ -3734,6 +3714,23 @@ validate_cr_health_economics <- function(
         Sensitivity_from_LY >=
         Target_sensitivity - tol,
 
+      Missed_rate_consistent =
+        abs(Sensitivity + Missed_rate - 1) < tol,
+
+      LY_lost_consistent =
+        abs(
+          LY_lost - FN * Survival_gain_LY
+        ) < tol,
+
+      Drug_cost_consistent =
+        abs(
+          Drug_cost_saved -
+            FN * Incremental_drug_cost
+        ) < tol,
+
+      Confusion_matrix_consistent =
+        abs(TP + FP + FN + TN - 1) < tol,
+
       Consistent =
         Sensitivity_error < tol,
 
@@ -3752,6 +3749,10 @@ validate_cr_health_economics <- function(
       Sensitivity_from_LY,
       Sensitivity_error,
       Target_met,
+      Missed_rate_consistent,
+      LY_lost_consistent,
+      Drug_cost_consistent,
+      Confusion_matrix_consistent,
       Consistent,
       Reference_consistent
     )
