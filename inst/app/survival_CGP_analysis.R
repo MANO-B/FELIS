@@ -185,11 +185,46 @@ survival_CGP_analysis_logic <- function() {
         Item = names(cr_summary$summary),
         N = as.numeric(unlist(cr_summary$summary))
       )
+
       shiny::showModal(
         shiny::modalDialog(
+
           title = "Competing risk analysis: Data quality check",
 
+          shiny::tags$p(
+            "This report summarizes data quality and the cumulative
+      incidence of receiving CGP-recommended therapy,
+      accounting for death before treatment initiation
+      as a competing event."
+          ),
+
+          shiny::tags$hr(),
+
           shiny::tags$h4("1. Summary"),
+
+          shiny::tags$p(
+            "Patients with valid follow-up data are classified
+      into three mutually exclusive categories:"
+          ),
+
+          shiny::tags$ul(
+
+            shiny::tags$li(
+              shiny::tags$b("Treatment: "),
+              "Initiation of CGP-recommended therapy."
+            ),
+
+            shiny::tags$li(
+              shiny::tags$b("Death: "),
+              "Death before initiation of recommended therapy."
+            ),
+
+            shiny::tags$li(
+              shiny::tags$b("Censored: "),
+              "Follow-up ended without documented treatment
+        initiation or death."
+            )
+          ),
 
           shiny::tags$pre(
             paste(
@@ -203,7 +238,25 @@ survival_CGP_analysis_logic <- function() {
             )
           ),
 
+          shiny::tags$p(
+            shiny::tags$small(
+              "N_followup_extended indicates records for which
+        the follow-up period was extended using a documented
+        treatment initiation date. N_zero_time indicates
+        valid records with an event at time zero."
+            )
+          ),
+
+          shiny::tags$hr(),
+
           shiny::tags$h4("2. Exclusion reasons"),
+
+          shiny::tags$p(
+            "Records with missing or inconsistent treatment,
+      mortality, or follow-up information are excluded
+      from the competing risk analysis. The table below
+      summarizes the primary reason for each exclusion."
+          ),
 
           shiny::tags$pre(
             paste(
@@ -217,24 +270,88 @@ survival_CGP_analysis_logic <- function() {
             )
           ),
 
-          shiny::tags$h4("3. Cumulative incidence"),
+          shiny::tags$p(
+            shiny::tags$small(
+              "A high proportion of excluded records may
+        introduce selection bias and should be considered
+        when interpreting the results."
+            )
+          ),
+
+          shiny::tags$hr(),
+
+          shiny::tags$h4("3. Cumulative incidence (%)"),
+
+          shiny::tags$p(
+            "The cumulative incidence function (CIF) estimates
+      the probability of experiencing a specific event
+      by a given time after CGP enrollment, accounting
+      for competing events and right censoring."
+          ),
+
+          shiny::tags$ul(
+
+            shiny::tags$li(
+              shiny::tags$b("Event 1: "),
+              "Initiation of CGP-recommended therapy."
+            ),
+
+            shiny::tags$li(
+              shiny::tags$b("Event 2: "),
+              "Death before initiation of recommended therapy."
+            )
+          ),
 
           shiny::tags$pre(
             if (inherits(cr_cif_test, "error")) {
+
               conditionMessage(cr_cif_test)
+
             } else {
+
+              cif_table <- round(
+                cr_cif_test$timepoints$est * 100,
+                2
+              )
+
+              colnames(cif_table) <- paste0(
+                round(
+                  cr_cif_test$times / 365.25 * 12
+                ),
+                " months"
+              )
+
+              rownames(cif_table) <- sub(
+                "^1 1$",
+                "Recommended therapy",
+                rownames(cif_table)
+              )
+
+              rownames(cif_table) <- sub(
+                "^1 2$",
+                "Death before therapy",
+                rownames(cif_table)
+              )
+
               paste(
                 capture.output(
-                  print(
-                    round(
-                      cr_cif_test$timepoints$est * 100,
-                      2
-                    )
-                  )
+                  print(cif_table)
                 ),
                 collapse = "\n"
               )
             }
+          ),
+
+          shiny::tags$p(
+            shiny::tags$small(
+              "Unlike the Kaplan-Meier estimator with competing
+        deaths treated as censored observations, the CIF
+        accounts for the fact that patients who die can
+        no longer initiate therapy. Right censoring does
+        not necessarily indicate treatment failure.
+        Estimates at later time points should be interpreted
+        cautiously when follow-up is limited."
+            )
           ),
 
           size = "l",
