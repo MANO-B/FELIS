@@ -1743,7 +1743,38 @@ CGP_benefit_analysis_logic <- function() {
                   shiny::plotOutput(
                     "figure_CGP_cr_strategy_NMB",
                     height = "500px"
-                  )
+                  ),
+                  shiny::tags$h5(
+                    "13.7. Internal consistency check"
+                  ),
+
+                  shiny::tags$pre({
+
+                    z <- tryCatch(
+                      validate_cr_health_economics(
+                        OUTPUT_DATA$CGP_cr_health_summary
+                      ),
+                      error = function(e) e
+                    )
+
+                    if (inherits(z, "error")) {
+
+                      conditionMessage(z)
+
+                    } else {
+
+                      paste(
+                        capture.output(
+                          print(
+                            z,
+                            row.names = FALSE,
+                            digits = 6
+                          )
+                        ),
+                        collapse = "\n"
+                      )
+                    }
+                  })
                 )
               },
 

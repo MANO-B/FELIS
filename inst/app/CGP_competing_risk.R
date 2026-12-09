@@ -3111,20 +3111,21 @@ calculate_cr_tradeoff <- function(
   }
 
   # Classification metrics
-  sensitivity <- if (isTRUE(TP + FN > 0)) {
-    TP / (TP + FN)
+  # Sensitivity and missed event rate
+  sensitivity <- if (overall_cif > 0) {
+    TP / overall_cif
   } else {
     NA_real_
   }
 
-  specificity <- if (isTRUE(TN + FP > 0)) {
-    TN / (TN + FP)
+  missed_rate <- if (overall_cif > 0) {
+    FN / overall_cif
   } else {
     NA_real_
   }
 
-  missed_rate <- if (isTRUE(TP + FN > 0)) {
-    FN / (TP + FN)
+  specificity <- if (overall_cif < 1) {
+    TN / (1 - overall_cif)
   } else {
     NA_real_
   }
@@ -3286,6 +3287,14 @@ summarize_cr_tradeoff <- function(
     test_cost = 3730,
     annual_tests = 25000
 ) {
+
+  # Recalculate sensitivity using common IPCW
+
+  tradeoff <- tradeoff %>%
+    dplyr::mutate(
+      Sensitivity = TP / Overall_CIF_IPCW,
+      Missed_rate = FN / Overall_CIF_IPCW
+    )
 
   results <- list()
 
@@ -3688,5 +3697,66 @@ prepare_cr_ipcw <- function(
   return(dca_data)
 }
 
+
+# ============================================================
+# 26. Validate health economic calculations
+# ============================================================
+
+validate_cr_health_economics <- function(
+    data,
+    tol = 1e-8
+) {
+
+  z <- data %>%
+    dplyr::mutate(
+
+      Sensitivity_from_TP =
+        TP / Overall_CIF_IPCW,
+
+      Sensitivity_from_LY =
+        LY_selective / LY_all,
+
+      Sensitivity_error = abs(
+        Sensitivity -
+          Sensitivity_from_LY
+      ),
+
+      Target_sensitivity =
+        dplyr::case_when(
+          Scenario == "Sensitivity >= 90%" ~ 0.90,
+          Scenario == "Sensitivity >= 95%" ~ 0.95,
+          Scenario == "Sensitivity >= 99%" ~ 0.99,
+          TRUE ~ NA_real_
+        ),
+
+      Target_met =
+        is.na(Target_sensitivity) |
+        Sensitivity_from_LY >=
+        Target_sensitivity - tol,
+
+      Consistent =
+        Sensitivity_error < tol,
+
+      Reference_consistent =
+        abs(
+          TP + FN - Overall_CIF_IPCW
+        ) < tol
+    )
+
+  result <- z %>%
+    dplyr::select(
+      Model,
+      Scenario,
+      Sensitivity,
+      Sensitivity_from_TP,
+      Sensitivity_from_LY,
+      Sensitivity_error,
+      Target_met,
+      Consistent,
+      Reference_consistent
+    )
+
+  return(result)
+}
 
 
