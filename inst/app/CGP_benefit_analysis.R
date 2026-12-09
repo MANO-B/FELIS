@@ -3832,19 +3832,6 @@ output$figure_CGP_fg_nomogram <- shiny::renderPlot({
 # Fine-Gray calibration plot
 # ============================================================
 
-pmax_plot <- min(
-  1,
-  max(
-    0.5,
-    ceiling(
-      max(
-        OUTPUT_DATA$CGP_fg_cv_predictions$Risk_12m,
-        na.rm = TRUE
-      ) * 10
-    ) / 10
-  )
-)
-
 output$figure_CGP_fg_calibration <-
   shiny::renderPlot({
 
@@ -3864,8 +3851,8 @@ output$figure_CGP_fg_calibration <-
 
       cens.method = "local",
 
-      xlim = c(0, pmax_plot),
-      ylim = c(0, pmax_plot),
+      xlim = c(0, 0.5),
+      ylim = c(0, 0.5),
 
       xlab = "Predicted 12-month probability",
 
