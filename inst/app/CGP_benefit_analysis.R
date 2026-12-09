@@ -1024,9 +1024,20 @@ CGP_benefit_analysis_logic <- function() {
             )
 
           OUTPUT_DATA$CGP_competing_risk_ui <-
-            shiny::tagList(
-              shiny::tags$h4("1. Sample summary"),
-              shiny::tags$pre(
+            shiny::tabsetPanel(
+
+              id = "CGP_cr_result_tabs",
+              type = "tabs",
+              selected = "regression",
+
+              shiny::tabPanel(
+                title = "Regression",
+                value = "regression",
+
+                shiny::tags$br(),
+
+                shiny::tags$h4("1. Sample summary"),
+                shiny::tags$pre(
                 paste(
                   capture.output(
                     print(
@@ -1145,13 +1156,18 @@ CGP_benefit_analysis_logic <- function() {
                     collapse = "\n"
                   )
                 }
-              }),
-
-
-              shiny::tags$h4(
-                "8. Fine-Gray cross-validation"
+              })
               ),
 
+              shiny::tabPanel(
+                title = "Performance",
+                value = "performance",
+
+                shiny::tags$br(),
+
+                shiny::tags$h4(
+                  "8. Fine-Gray cross-validation"
+                ),
               if (!is.null(OUTPUT_DATA$CGP_fg_cv_error)) {
 
                 shiny::tags$pre(
@@ -1608,13 +1624,18 @@ CGP_benefit_analysis_logic <- function() {
                     height = "450px"
                   )
                 )
-              },
-
-
-              shiny::tags$h4(
-                "12. Competing risks decision curve analysis"
+              }
               ),
 
+              shiny::tabPanel(
+                title = "DCA",
+                value = "dca",
+
+                shiny::tags$br(),
+
+                shiny::tags$h4(
+                  "12. Competing risks decision curve analysis"
+                ),
               if (!is.null(
                 OUTPUT_DATA$CGP_cr_dca_error
               )) {
@@ -1755,13 +1776,18 @@ CGP_benefit_analysis_logic <- function() {
                     height = "450px"
                   )
                 )
-              },
-
-
-              shiny::tags$h4(
-                "13. Life-year-based health economic analysis"
+              }
               ),
 
+              shiny::tabPanel(
+                title = "Health economics",
+                value = "economics",
+
+                shiny::tags$br(),
+
+                shiny::tags$h4(
+                  "13. Life-year-based health economic analysis"
+                ),
               if (!is.null(
                 OUTPUT_DATA$CGP_cr_health_error
               )) {
@@ -1937,16 +1963,24 @@ CGP_benefit_analysis_logic <- function() {
                         collapse = "\n"
                       )
                     }
-                  }),
+                  })
+                )
+              }
+              ),
 
-                  shiny::tags$h4(
-                    "14. Probabilistic sensitivity analysis"
-                  ),
+              shiny::tabPanel(
+                title = "PSA / CEAC",
+                value = "psa",
 
-                  if (!is.null(
-                    OUTPUT_DATA$CGP_cr_psa_error
-                  )) {
+                shiny::tags$br(),
 
+                shiny::tags$h4(
+                  "14. Probabilistic sensitivity analysis"
+                ),
+
+                if (!is.null(
+                  OUTPUT_DATA$CGP_cr_psa_error
+                )) {
                     shiny::tags$pre(
                       OUTPUT_DATA$CGP_cr_psa_error
                     )
@@ -2157,101 +2191,10 @@ CGP_benefit_analysis_logic <- function() {
                       shiny::plotOutput(
                         "figure_CGP_cr_PSA_NMB",
                         height = "500px"
-                      ),
-
-                      shiny::tags$h4(
-                        "15. Compact Fine-Gray prediction model"
-                      ),
-
-                      if (!is.null(
-                        OUTPUT_DATA$CGP_fg_compact_error
-                      )) {
-
-                        shiny::tags$pre(
-                          OUTPUT_DATA$CGP_fg_compact_error
-                        )
-
-                      } else if (is.null(
-                        OUTPUT_DATA$CGP_fg_compact
-                      )) {
-
-                        shiny::tags$p(
-                          "Compact model unavailable."
-                        )
-
-                      } else {
-
-                        z <- OUTPUT_DATA$CGP_fg_compact
-
-                        shiny::tagList(
-
-                          shiny::tags$h5(
-                            "15.1. Model summary"
-                          ),
-
-                          shiny::tags$pre(
-                            paste(
-                              capture.output(
-                                print(
-                                  data.frame(
-
-                                    Item = c(
-                                      "Predictors",
-                                      "Coefficients",
-                                      "Baseline time points",
-                                      "Object size (KB)"
-                                    ),
-
-                                    Value = c(
-                                      length(z$predictors),
-                                      length(z$coefficients),
-                                      length(z$baseline_time),
-                                      as.numeric(
-                                        object.size(z)
-                                      ) / 1024
-                                    )
-                                  ),
-                                  row.names = FALSE
-                                )
-                              ),
-                              collapse = "\n"
-                            )
-                          ),
-
-                          shiny::tags$h5(
-                            "15.2. Prediction validation"
-                          ),
-
-                          shiny::tags$pre(
-                            paste(
-                              capture.output(
-                                print(
-                                  OUTPUT_DATA$CGP_fg_compact_check,
-                                  row.names = FALSE
-                                )
-                              ),
-                              collapse = "\n"
-                            )
-                          ),
-
-                          shiny::tags$h5(
-                            "15.3. Required predictor categories"
-                          ),
-
-                          shiny::tags$pre(
-                            paste(
-                              capture.output(
-                                print(z$xlevels)
-                              ),
-                              collapse = "\n"
-                            )
-                          )
-                        )
-                      }
+                      )
                     )
                   }
-                )
-              }
+              )
             )
         }
 

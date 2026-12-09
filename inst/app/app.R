@@ -149,6 +149,7 @@ server <- function(input, output, session) {
                                  "FactorsleadingtoTreatmentpre-CGPOddsratio",
                                  "FactorsleadingtoTreatmentdecisioncurve",
                                  "ROCnomogram",
+                                 "CGP_competing_risk",
                                  "Input_data") &&
                is.null(OUTPUT_DATA$table_prediction_Data_forest_tmp_8_GMT)) {
       withProgress(message = "Data processing...", {
