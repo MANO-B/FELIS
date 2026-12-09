@@ -624,6 +624,179 @@ CGP_benefit_analysis_logic <- function() {
 
 
         # ============================================================
+        # Competing risks DCA and economic trade-off
+        # ============================================================
+
+        OUTPUT_DATA$CGP_cr_dca <- NULL
+        OUTPUT_DATA$CGP_cr_tradeoff <- NULL
+        OUTPUT_DATA$CGP_cr_tradeoff_summary <- NULL
+        OUTPUT_DATA$CGP_cr_dca_error <- NULL
+
+        if (!is.null(OUTPUT_DATA$CGP_fg_cv)) {
+
+          cr_dca_result <- tryCatch(
+
+            shiny::withProgress(
+
+              message = "Competing risks decision curve analysis",
+
+              value = 0,
+
+              {
+
+                # Prepare OOF predictions
+                dca_data <- prepare_cr_dca_data(
+                  fg_cv = OUTPUT_DATA$CGP_fg_cv,
+                  rf_cv = OUTPUT_DATA$CGP_cr_rf_cv,
+                  months = 12L
+                )
+
+                shiny::setProgress(
+                  value = 0.2,
+                  detail = "Decision curve analysis"
+                )
+
+                # Standard DCA
+                cr_dca <- calculate_cr_dca(
+                  dca_data,
+                  thresholds = seq(
+                    0.001, 0.50, by = 0.001
+                  )
+                )
+
+                shiny::setProgress(
+                  value = 0.5,
+                  detail = "Clinical and economic trade-off"
+                )
+
+                # Threshold-specific results
+                tradeoff <- calculate_cr_tradeoff_curve(
+                  dca_data,
+                  thresholds = seq(
+                    0.001, 0.50, by = 0.001
+                  ),
+                  test_cost = 3730,
+                  annual_tests = 25000
+                )
+
+                shiny::setProgress(
+                  value = 0.9,
+                  detail = "Sensitivity-constrained scenarios"
+                )
+
+                # Extract representative scenarios
+                tradeoff_summary <- summarize_cr_tradeoff(
+                  dca_data = dca_data,
+                  tradeoff = tradeoff,
+                  sensitivities = c(
+                    0.90, 0.95, 0.99
+                  ),
+                  test_cost = 3730,
+                  annual_tests = 25000
+                )
+
+                list(
+                  dca = cr_dca,
+                  tradeoff = tradeoff,
+                  summary = tradeoff_summary
+                )
+              }
+            ),
+
+            error = function(e) e
+          )
+
+          if (inherits(cr_dca_result, "error")) {
+
+            OUTPUT_DATA$CGP_cr_dca_error <-
+              conditionMessage(cr_dca_result)
+
+          } else {
+
+            OUTPUT_DATA$CGP_cr_dca <-
+              cr_dca_result$dca
+
+            OUTPUT_DATA$CGP_cr_tradeoff <-
+              cr_dca_result$tradeoff
+
+            OUTPUT_DATA$CGP_cr_tradeoff_summary <-
+              cr_dca_result$summary
+          }
+        }
+
+
+        # ============================================================
+        # Life-year-based health economic evaluation
+        # ============================================================
+
+        OUTPUT_DATA$CGP_cr_health_economics <- NULL
+        OUTPUT_DATA$CGP_cr_health_summary <- NULL
+        OUTPUT_DATA$CGP_cr_wtp_analysis <- NULL
+        OUTPUT_DATA$CGP_cr_health_error <- NULL
+
+        if (!is.null(OUTPUT_DATA$CGP_cr_tradeoff)) {
+
+          health_result <- tryCatch({
+
+            health_curve <-
+              calculate_cr_health_economics(
+                tradeoff =
+                  OUTPUT_DATA$CGP_cr_tradeoff,
+                test_cost = 3730,
+                treatment_cost = 21300,
+                survival_gain_months = 2,
+                wtp = 200000,
+                annual_tests = 25000
+              )
+
+            health_summary <-
+              calculate_cr_health_economics(
+                tradeoff =
+                  OUTPUT_DATA$CGP_cr_tradeoff_summary,
+                test_cost = 3730,
+                treatment_cost = 21300,
+                survival_gain_months = 2,
+                wtp = 200000,
+                annual_tests = 25000
+              )
+
+            wtp_analysis <-
+              calculate_cr_wtp_analysis(
+                tradeoff =
+                  OUTPUT_DATA$CGP_cr_tradeoff_summary,
+                test_cost = 3730,
+                treatment_cost = 21300,
+                survival_gain_months = 2,
+                annual_tests = 25000
+              )
+
+            list(
+              curve = health_curve,
+              summary = health_summary,
+              wtp = wtp_analysis
+            )
+
+          }, error = function(e) e)
+
+          if (inherits(health_result, "error")) {
+
+            OUTPUT_DATA$CGP_cr_health_error <-
+              conditionMessage(health_result)
+
+          } else {
+
+            OUTPUT_DATA$CGP_cr_health_economics <-
+              health_result$curve
+
+            OUTPUT_DATA$CGP_cr_health_summary <-
+              health_result$summary
+
+            OUTPUT_DATA$CGP_cr_wtp_analysis <-
+              health_result$wtp
+          }
+        }
+
+        # ============================================================
         # Fine-Gray regression: Shiny diagnostic modal
         # ============================================================
 
@@ -1268,6 +1441,298 @@ CGP_benefit_analysis_logic <- function() {
 
                   shiny::plotOutput(
                     "figure_CGP_cr_comparison_calibration",
+                    height = "450px"
+                  )
+                )
+              },
+
+
+              shiny::tags$h4(
+                "12. Competing risks decision curve analysis"
+              ),
+
+              if (!is.null(
+                OUTPUT_DATA$CGP_cr_dca_error
+              )) {
+
+                shiny::tags$pre(
+                  OUTPUT_DATA$CGP_cr_dca_error
+                )
+
+              } else if (is.null(
+                OUTPUT_DATA$CGP_cr_dca
+              )) {
+
+                shiny::tags$p(
+                  "Decision curve analysis unavailable."
+                )
+
+              } else {
+
+                z <- OUTPUT_DATA$CGP_cr_tradeoff_summary
+
+                clinical_table <- z %>%
+
+                  dplyr::transmute(
+                    Model,
+                    Scenario,
+
+                    Threshold_pct =
+                      Threshold * 100,
+
+                    Tests_avoided_pct =
+                      Tests_avoided * 100,
+
+                    Sensitivity_pct =
+                      Sensitivity * 100,
+
+                    Missed_rate_pct =
+                      Missed_rate * 100,
+
+                    TP_pct = TP * 100,
+
+                    FP_pct = FP * 100,
+
+                    FN_pct = FN * 100,
+
+                    NB_pct = NB * 100
+                  )
+
+                economic_table <- z %>%
+
+                  dplyr::transmute(
+                    Model,
+                    Scenario,
+
+                    Annual_tests_avoided =
+                      round(Annual_tests_avoided),
+
+                    Annual_missed_cases =
+                      round(Annual_missed_cases),
+
+                    NMB_vs_all_USD =
+                      round(NMB_vs_all_per_patient),
+
+                    Annual_NMB_vs_all_MUSD =
+                      Annual_NMB_vs_all / 1e6,
+
+                    Gross_savings_MUSD =
+                      Annual_gross_savings / 1e6
+                  )
+
+                shiny::tagList(
+
+                  shiny::tags$h5(
+                    "12.1. Clinical trade-off"
+                  ),
+
+                  shiny::tags$pre(
+                    paste(
+                      capture.output(
+                        print(
+                          clinical_table,
+                          row.names = FALSE,
+                          digits = 4
+                        )
+                      ),
+                      collapse = "\n"
+                    )
+                  ),
+
+                  shiny::tags$h5(
+                    "12.2. Economic trade-off"
+                  ),
+
+                  shiny::tags$p(
+                    paste(
+                      "Illustrative scenario:",
+                      "25,000 annual CGP tests;",
+                      "US$3,730 per test."
+                    )
+                  ),
+
+                  shiny::tags$pre(
+                    paste(
+                      capture.output(
+                        print(
+                          economic_table,
+                          row.names = FALSE,
+                          digits = 4
+                        )
+                      ),
+                      collapse = "\n"
+                    )
+                  ),
+
+                  shiny::tags$h5(
+                    "12.3. Decision curve analysis"
+                  ),
+
+                  shiny::plotOutput(
+                    "figure_CGP_cr_DCA",
+                    height = "450px"
+                  ),
+
+                  shiny::tags$h5(
+                    "12.4. Tests avoided and missed cases"
+                  ),
+
+                  shiny::plotOutput(
+                    "figure_CGP_cr_tradeoff",
+                    height = "450px"
+                  ),
+
+                  shiny::tags$h5(
+                    "12.5. Tests avoided versus sensitivity"
+                  ),
+
+                  shiny::plotOutput(
+                    "figure_CGP_cr_sensitivity",
+                    height = "450px"
+                  )
+                )
+              },
+
+
+              shiny::tags$h4(
+                "13. Life-year-based health economic analysis"
+              ),
+
+              if (!is.null(
+                OUTPUT_DATA$CGP_cr_health_error
+              )) {
+
+                shiny::tags$pre(
+                  OUTPUT_DATA$CGP_cr_health_error
+                )
+
+              } else if (is.null(
+                OUTPUT_DATA$CGP_cr_health_summary
+              )) {
+
+                shiny::tags$p(
+                  "Health economic analysis unavailable."
+                )
+
+              } else {
+
+                z <- OUTPUT_DATA$CGP_cr_health_summary
+
+                health_table <- z %>%
+                  dplyr::transmute(
+
+                    Model,
+                    Scenario,
+
+                    CGP_saved_MUSD =
+                      Annual_CGP_cost_saved / 1e6,
+
+                    Drug_saved_MUSD =
+                      Annual_drug_cost_saved / 1e6,
+
+                    Total_saved_MUSD =
+                      Annual_total_cost_saved / 1e6,
+
+                    LY_all =
+                      Annual_LY_all,
+
+                    LY_selective =
+                      Annual_LY_selective,
+
+                    LY_lost =
+                      Annual_LY_lost,
+
+                    NMB_vs_all_MUSD =
+                      Annual_health_NMB_vs_all / 1e6,
+
+                    NHB_vs_all =
+                      Annual_NHB_vs_all
+                  )
+
+                icer_table <- z %>%
+                  dplyr::transmute(
+                    Model,
+                    Scenario,
+
+                    ICER_all_vs_none =
+                      round(ICER_all_vs_none),
+
+                    ICER_selective_vs_none =
+                      round(ICER_selective_vs_none),
+
+                    ICER_all_vs_selective =
+                      round(ICER_all_vs_selective)
+                  )
+
+                shiny::tagList(
+
+                  shiny::tags$p(
+                    paste(
+                      "Illustrative assumptions:",
+                      "CGP cost = USD 3,730;",
+                      "incremental drug cost = USD 21,300;",
+                      "survival gain = 2 months;",
+                      "WTP = USD 200,000 per LY."
+                    )
+                  ),
+
+                  shiny::tags$h5(
+                    "13.1. Costs and life-years"
+                  ),
+
+                  shiny::tags$pre(
+                    paste(
+                      capture.output(
+                        print(
+                          health_table,
+                          row.names = FALSE,
+                          digits = 4
+                        )
+                      ),
+                      collapse = "\n"
+                    )
+                  ),
+
+                  shiny::tags$h5(
+                    "13.2. Incremental cost-effectiveness ratios"
+                  ),
+
+                  shiny::tags$pre(
+                    paste(
+                      capture.output(
+                        print(
+                          icer_table,
+                          row.names = FALSE
+                        )
+                      ),
+                      collapse = "\n"
+                    )
+                  ),
+
+                  shiny::tags$h5(
+                    "13.3. Cost savings versus life-years lost"
+                  ),
+
+                  shiny::plotOutput(
+                    "figure_CGP_cr_health_tradeoff",
+                    height = "450px"
+                  ),
+
+                  shiny::tags$h5(
+                    "13.4. Net monetary benefit"
+                  ),
+
+                  shiny::plotOutput(
+                    "figure_CGP_cr_health_NMB",
+                    height = "450px"
+                  ),
+
+                  shiny::tags$h5(
+                    "13.5. Net health benefit"
+                  ),
+
+                  shiny::plotOutput(
+                    "figure_CGP_cr_health_NHB",
                     height = "450px"
                   )
                 )
@@ -4174,6 +4639,373 @@ output$figure_CGP_cr_comparison_calibration <-
       xlab = "Predicted probability",
       ylab = "Observed CIF"
     )
+
+  }, res = 110)
+
+
+# ============================================================
+# Competing risks decision curve
+# ============================================================
+
+output$figure_CGP_cr_DCA <-
+  shiny::renderPlot({
+
+    z <- OUTPUT_DATA$CGP_cr_dca
+
+    shiny::req(z)
+
+    z$table %>%
+
+      ggplot2::ggplot(
+        ggplot2::aes(
+          x = threshold,
+          y = net_benefit,
+          color = label
+        )
+      ) +
+
+      ggplot2::geom_line(
+        linewidth = 0.8,
+        na.rm = TRUE
+      ) +
+
+      ggplot2::scale_x_continuous(
+        labels = scales::percent_format(
+          accuracy = 1
+        )
+      ) +
+
+      ggplot2::scale_y_continuous(
+        labels = scales::percent_format(
+          accuracy = 1
+        )
+      ) +
+
+      ggplot2::coord_cartesian(
+        xlim = c(0, 0.40),
+        ylim = c(-0.02, NA)
+      ) +
+
+      ggplot2::labs(
+        x = "Threshold probability",
+        y = "Net benefit",
+        color = NULL,
+        title = "12-month decision curve analysis"
+      ) +
+
+      ggplot2::theme_bw() +
+
+      ggplot2::theme(
+        legend.position = "bottom"
+      )
+
+  }, res = 110)
+
+
+# ============================================================
+# Testing efficiency versus missed treatment opportunities
+# ============================================================
+
+output$figure_CGP_cr_tradeoff <-
+  shiny::renderPlot({
+
+    z <- OUTPUT_DATA$CGP_cr_tradeoff
+
+    shiny::req(z)
+
+    z %>%
+
+      dplyr::select(
+        Model,
+        Threshold,
+        Tests_avoided,
+        Missed_rate
+      ) %>%
+
+      tidyr::pivot_longer(
+        cols = c(
+          Tests_avoided,
+          Missed_rate
+        ),
+        names_to = "Metric",
+        values_to = "Proportion"
+      ) %>%
+
+      dplyr::mutate(
+        Metric = dplyr::recode(
+          Metric,
+          Tests_avoided = "Tests avoided",
+          Missed_rate = "Positive cases missed"
+        )
+      ) %>%
+
+      ggplot2::ggplot(
+        ggplot2::aes(
+          x = Threshold,
+          y = Proportion,
+          color = Metric
+        )
+      ) +
+
+      ggplot2::geom_line(
+        linewidth = 0.8,
+        na.rm = TRUE
+      ) +
+
+      ggplot2::facet_wrap(
+        ~ Model
+      ) +
+
+      ggplot2::scale_x_continuous(
+        labels = scales::percent_format(
+          accuracy = 1
+        )
+      ) +
+
+      ggplot2::scale_y_continuous(
+        labels = scales::percent_format(
+          accuracy = 1
+        )
+      ) +
+
+      ggplot2::labs(
+        x = "Threshold probability",
+        y = "Proportion",
+        color = NULL
+      ) +
+
+      ggplot2::theme_bw() +
+
+      ggplot2::theme(
+        legend.position = "bottom"
+      )
+
+  }, res = 110)
+
+
+# ============================================================
+# Tests avoided versus sensitivity
+# ============================================================
+
+output$figure_CGP_cr_sensitivity <-
+  shiny::renderPlot({
+
+    z <- OUTPUT_DATA$CGP_cr_tradeoff
+
+    shiny::req(z)
+
+    ggplot2::ggplot(
+      z,
+      ggplot2::aes(
+        x = Tests_avoided,
+        y = Sensitivity,
+        color = Model
+      )
+    ) +
+
+      ggplot2::geom_path(
+        linewidth = 0.8,
+        na.rm = TRUE
+      ) +
+
+      ggplot2::geom_abline(
+        intercept = 1,
+        slope = -1,
+        linetype = 2,
+        color = "gray60"
+      ) +
+
+      ggplot2::geom_hline(
+        yintercept = c(
+          0.90, 0.95, 0.99
+        ),
+        linetype = 3,
+        color = "gray60"
+      ) +
+
+      ggplot2::scale_x_continuous(
+        labels = scales::percent_format(
+          accuracy = 1
+        )
+      ) +
+
+      ggplot2::scale_y_continuous(
+        labels = scales::percent_format(
+          accuracy = 1
+        )
+      ) +
+
+      ggplot2::coord_cartesian(
+        xlim = c(0, 1),
+        ylim = c(0, 1)
+      ) +
+
+      ggplot2::labs(
+        x = "Proportion of CGP tests avoided",
+        y = "Sensitivity",
+        color = NULL
+      ) +
+
+      ggplot2::theme_bw() +
+
+      ggplot2::theme(
+        legend.position = "bottom"
+      )
+
+  }, res = 110)
+
+
+# ============================================================
+# Cost savings versus life-years lost
+# ============================================================
+
+output$figure_CGP_cr_health_tradeoff <-
+  shiny::renderPlot({
+
+    z <- OUTPUT_DATA$CGP_cr_health_economics
+
+    shiny::req(z)
+
+    ggplot2::ggplot(
+      z,
+      ggplot2::aes(
+        x = Annual_LY_lost,
+        y = Annual_total_cost_saved / 1e6,
+        color = Model
+      )
+    ) +
+
+      ggplot2::geom_path(
+        linewidth = 0.8,
+        na.rm = TRUE
+      ) +
+
+      ggplot2::geom_abline(
+        intercept = 0,
+        slope = 200000 / 1e6,
+        linetype = 2,
+        color = "gray50"
+      ) +
+
+      ggplot2::labs(
+        x = "Annual life-years lost",
+        y = "Annual cost savings (million USD)",
+        color = NULL,
+        title = paste(
+          "Economic savings versus",
+          "survival benefit lost"
+        )
+      ) +
+
+      ggplot2::theme_bw() +
+
+      ggplot2::theme(
+        legend.position = "bottom"
+      )
+
+  }, res = 110)
+
+
+# ============================================================
+# Incremental NMB across WTP thresholds
+# ============================================================
+
+output$figure_CGP_cr_health_NMB <-
+  shiny::renderPlot({
+
+    z <- OUTPUT_DATA$CGP_cr_wtp_analysis
+
+    shiny::req(z)
+
+    z %>%
+      dplyr::filter(
+        Model == "FineGray"
+      ) %>%
+
+      ggplot2::ggplot(
+        ggplot2::aes(
+          x = WTP,
+          y = Annual_health_NMB_vs_all / 1e6,
+          color = Scenario
+        )
+      ) +
+
+      ggplot2::geom_line(
+        linewidth = 0.8
+      ) +
+
+      ggplot2::geom_hline(
+        yintercept = 0,
+        linetype = 2
+      ) +
+
+      ggplot2::scale_x_continuous(
+        labels = scales::label_dollar()
+      ) +
+
+      ggplot2::labs(
+        x = "Willingness to pay (USD per LY gained)",
+        y = "Incremental NMB vs test all (million USD)",
+        color = NULL
+      ) +
+
+      ggplot2::theme_bw() +
+
+      ggplot2::theme(
+        legend.position = "bottom"
+      )
+
+  }, res = 110)
+
+
+# ============================================================
+# Net health benefit across WTP thresholds
+# ============================================================
+
+output$figure_CGP_cr_health_NHB <-
+  shiny::renderPlot({
+
+    z <- OUTPUT_DATA$CGP_cr_wtp_analysis
+
+    shiny::req(z)
+
+    z %>%
+      dplyr::filter(
+        Model == "FineGray"
+      ) %>%
+
+      ggplot2::ggplot(
+        ggplot2::aes(
+          x = WTP,
+          y = Annual_NHB_vs_all,
+          color = Scenario
+        )
+      ) +
+
+      ggplot2::geom_line(
+        linewidth = 0.8
+      ) +
+
+      ggplot2::geom_hline(
+        yintercept = 0,
+        linetype = 2
+      ) +
+
+      ggplot2::scale_x_continuous(
+        labels = scales::label_dollar()
+      ) +
+
+      ggplot2::labs(
+        x = "Willingness to pay (USD per LY gained)",
+        y = "Incremental net health benefit (LY)",
+        color = NULL
+      ) +
+
+      ggplot2::theme_bw() +
+
+      ggplot2::theme(
+        legend.position = "bottom"
+      )
 
   }, res = 110)
 

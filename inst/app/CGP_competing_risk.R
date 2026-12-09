@@ -2756,3 +2756,840 @@ compare_cr_models <- function(
   )
 }
 
+
+# ============================================================
+# 17. Estimate CIF at a specified horizon
+# ============================================================
+
+estimate_cif_at_time <- function(
+    time,
+    status,
+    horizon
+) {
+
+  if (length(time) == 0L) {
+    return(NA_real_)
+  }
+
+  if (
+    length(time) != length(status) ||
+    anyNA(time) ||
+    anyNA(status)
+  ) {
+    stop("Invalid competing risk data.")
+  }
+
+  # All patients censored before the horizon:
+  # CIF is not estimable at the requested horizon
+  if (
+    all(status == 0L) &&
+    max(time) < horizon
+  ) {
+    return(NA_real_)
+  }
+
+  # Check follow-up support
+  if (
+    max(time) < horizon &&
+    any(
+      status[time == max(time)] == 0L
+    )
+  ) {
+    return(NA_real_)
+  }
+
+  # No observed treatment events
+  if (!any(
+    status == 1L & time <= horizon
+  )) {
+    return(0)
+  }
+
+  fit <- cmprsk::cuminc(
+    ftime = time,
+    fstatus = status,
+    cencode = 0
+  )
+
+  est <- cmprsk::timepoints(
+    fit,
+    times = horizon
+  )$est
+
+  if (!"1 1" %in% rownames(est)) {
+    return(0)
+  }
+
+  return(
+    as.numeric(est["1 1", 1])
+  )
+}
+
+
+# ============================================================
+# 18. Prepare competing risk DCA data
+# ============================================================
+
+prepare_cr_dca_data <- function(
+    fg_cv,
+    rf_cv = NULL,
+    months = 12L
+) {
+
+  risk_column <- paste0(
+    "Risk_", months, "m"
+  )
+
+  d <- as.data.frame(
+    fg_cv$predictions
+  )
+
+  if (!risk_column %in% names(d)) {
+    stop("Fine-Gray prediction unavailable.")
+  }
+
+  if (anyDuplicated(d$ID) > 0L) {
+    stop("Duplicated patient IDs.")
+  }
+
+  d$FineGray <- d[[risk_column]]
+
+  model_names <- "FineGray"
+
+  if (!is.null(rf_cv)) {
+
+    rf <- as.data.frame(
+      rf_cv$predictions
+    )
+
+    if (anyDuplicated(rf$ID) > 0L) {
+      stop("Duplicated RF patient IDs.")
+    }
+
+    idx <- match(d$ID, rf$ID)
+
+    if (
+      anyNA(idx) ||
+      nrow(rf) != nrow(d)
+    ) {
+      stop("Patient IDs do not match.")
+    }
+
+    if (
+      !all(d$Fold == rf$Fold[idx]) ||
+      !all(
+        d$cr_time == rf$cr_time[idx]
+      ) ||
+      !all(
+        d$cr_status == rf$cr_status[idx]
+      )
+    ) {
+      stop("Validation cohorts differ.")
+    }
+
+    d$CR_RF <- rf[[risk_column]][idx]
+
+    model_names <- c(
+      model_names,
+      "CR_RF"
+    )
+  }
+
+  # Required by survival::Surv()
+  # for competing risk analysis
+  d$event_factor <- factor(
+    d$cr_status,
+
+    levels = c(0L, 1L, 2L),
+
+    labels = c(
+      "censor",
+      "treatment",
+      "death"
+    )
+  )
+
+  d <- d[
+    ,
+    c(
+      "ID",
+      "Fold",
+      "cr_time",
+      "cr_status",
+      "event_factor",
+      model_names
+    ),
+    drop = FALSE
+  ]
+
+  risk_matrix <- as.matrix(
+    d[, model_names, drop = FALSE]
+  )
+
+  if (
+    any(!is.finite(risk_matrix)) ||
+    any(risk_matrix < 0 | risk_matrix > 1)
+  ) {
+    stop("Invalid predicted probabilities.")
+  }
+
+  return(
+    list(
+      data = d,
+      models = model_names,
+      months = months,
+      horizon = months * 365.25 / 12
+    )
+  )
+}
+
+
+# ============================================================
+# 19. Decision curve analysis
+# ============================================================
+
+calculate_cr_dca <- function(
+    dca_data,
+    thresholds = seq(
+      0.001, 0.50, by = 0.001
+    )
+) {
+
+  d <- dca_data$data
+
+  horizon <- dca_data$horizon
+
+  formula_dca <- stats::reformulate(
+
+    termlabels = dca_data$models,
+
+    response = paste0(
+      "survival::Surv(",
+      "cr_time, event_factor)"
+    )
+  )
+
+  labels_list <- list(
+    FineGray = "Fine-Gray"
+  )
+
+  if ("CR_RF" %in% dca_data$models) {
+
+    labels_list$CR_RF <-
+      "CR-Random Forest"
+  }
+
+  fit <- dcurves::dca(
+
+    formula = formula_dca,
+
+    data = d,
+
+    time = horizon,
+
+    thresholds = thresholds,
+
+    label = labels_list
+  )
+
+  return(
+    list(
+      fit = fit,
+      table = fit$dca,
+      data = dca_data,
+      thresholds = thresholds
+    )
+  )
+}
+
+
+# ============================================================
+# 20. Clinical and economic trade-off at one threshold
+# ============================================================
+
+calculate_cr_tradeoff <- function(
+    dca_data,
+    model = "FineGray",
+    threshold,
+    test_cost = 3730,
+    annual_tests = 25000
+) {
+
+  d <- dca_data$data
+
+  horizon <- dca_data$horizon
+
+  N <- nrow(d)
+
+  if (
+    length(threshold) != 1L ||
+    !is.finite(threshold) ||
+    threshold <= 0 ||
+    threshold >= 1
+  ) {
+    stop("Invalid threshold probability.")
+  }
+
+  if (!model %in% dca_data$models) {
+    stop("Unknown prediction model.")
+  }
+
+  # Classification based on predicted CIF
+  selected <- d[[model]] >= threshold
+
+  N_selected <- sum(selected)
+
+  N_not_selected <- N - N_selected
+
+  q <- mean(selected)
+
+  # Overall CIF
+  overall_cif <- estimate_cif_at_time(
+    time = d$cr_time,
+    status = d$cr_status,
+    horizon = horizon
+  )
+
+  # CIF in selected patients
+  cif_selected <- if (N_selected > 0L) {
+
+    estimate_cif_at_time(
+      time = d$cr_time[selected],
+      status = d$cr_status[selected],
+      horizon = horizon
+    )
+
+  } else {
+    NA_real_
+  }
+
+  # CIF in excluded patients
+  cif_not_selected <-
+    if (N_not_selected > 0L) {
+
+      estimate_cif_at_time(
+        time = d$cr_time[!selected],
+        status = d$cr_status[!selected],
+        horizon = horizon
+      )
+
+    } else {
+      NA_real_
+    }
+
+  # Expected confusion matrix proportions
+  TP <- if (N_selected > 0L) {
+    q * cif_selected
+  } else {
+    0
+  }
+
+  FP <- if (N_selected > 0L) {
+    q * (1 - cif_selected)
+  } else {
+    0
+  }
+
+  FN <- if (N_not_selected > 0L) {
+    (1 - q) * cif_not_selected
+  } else {
+    0
+  }
+
+  TN <- if (N_not_selected > 0L) {
+    (1 - q) * (1 - cif_not_selected)
+  } else {
+    0
+  }
+
+  # Classification metrics
+  sensitivity <- if (isTRUE(TP + FN > 0)) {
+    TP / (TP + FN)
+  } else {
+    NA_real_
+  }
+
+  specificity <- if (isTRUE(TN + FP > 0)) {
+    TN / (TN + FP)
+  } else {
+    NA_real_
+  }
+
+  missed_rate <- if (isTRUE(TP + FN > 0)) {
+    FN / (TP + FN)
+  } else {
+    NA_real_
+  }
+
+  # Decision curve
+  harm_ratio <- threshold /
+    (1 - threshold)
+
+  NB <- TP - FP * harm_ratio
+
+  NB_all <- overall_cif -
+    (1 - overall_cif) * harm_ratio
+
+  NB_none <- 0
+
+  delta_NB_all <- NB - NB_all
+
+  # Monetary equivalent of net benefit
+  NMB_none <- NB /
+    harm_ratio * test_cost
+
+  NMB_all <- delta_NB_all /
+    harm_ratio * test_cost
+
+  # Gross testing expenditure avoided
+  gross_savings <- (1 - q) *
+    test_cost
+
+  return(
+    data.frame(
+
+      Model = model,
+
+      Months = dca_data$months,
+
+      Threshold = threshold,
+
+      N = N,
+
+      N_selected = N_selected,
+
+      N_not_selected = N_not_selected,
+
+      Overall_CIF = overall_cif,
+
+      CIF_selected = cif_selected,
+
+      CIF_not_selected = cif_not_selected,
+
+      Testing_rate = q,
+
+      Tests_avoided = 1 - q,
+
+      TP = TP,
+      FP = FP,
+      FN = FN,
+      TN = TN,
+
+      Sensitivity = sensitivity,
+
+      Specificity = specificity,
+
+      Missed_rate = missed_rate,
+
+      NB = NB,
+
+      NB_all = NB_all,
+
+      NB_none = NB_none,
+
+      Delta_NB_all = delta_NB_all,
+
+      NMB_vs_none_per_patient =
+        NMB_none,
+
+      NMB_vs_all_per_patient =
+        NMB_all,
+
+      Annual_NMB_vs_none =
+        NMB_none * annual_tests,
+
+      Annual_NMB_vs_all =
+        NMB_all * annual_tests,
+
+      Gross_savings_per_patient =
+        gross_savings,
+
+      Annual_gross_savings =
+        gross_savings * annual_tests,
+
+      Expected_missed_cases =
+        FN * N,
+
+      Annual_missed_cases =
+        FN * annual_tests,
+
+      Annual_tests_avoided =
+        (1 - q) * annual_tests
+    )
+  )
+}
+
+
+# ============================================================
+# 21. Trade-off curve across thresholds
+# ============================================================
+
+calculate_cr_tradeoff_curve <- function(
+    dca_data,
+    thresholds = seq(
+      0.001, 0.50, by = 0.001
+    ),
+    test_cost = 3730,
+    annual_tests = 25000
+) {
+
+  results <- lapply(
+    dca_data$models,
+
+    function(model) {
+
+      dplyr::bind_rows(
+        lapply(
+          thresholds,
+
+          function(pt) {
+
+            calculate_cr_tradeoff(
+              dca_data = dca_data,
+              model = model,
+              threshold = pt,
+              test_cost = test_cost,
+              annual_tests = annual_tests
+            )
+          }
+        )
+      )
+    }
+  )
+
+  dplyr::bind_rows(results)
+}
+
+
+# ============================================================
+# 22. Extract clinically relevant trade-off scenarios
+# ============================================================
+
+summarize_cr_tradeoff <- function(
+    dca_data,
+    tradeoff,
+    sensitivities = c(
+      0.90, 0.95, 0.99
+    ),
+    test_cost = 3730,
+    annual_tests = 25000
+) {
+
+  results <- list()
+
+  d <- dca_data$data
+
+  overall_cif <- estimate_cif_at_time(
+    time = d$cr_time,
+    status = d$cr_status,
+    horizon = dca_data$horizon
+  )
+
+  if (
+    !is.finite(overall_cif) ||
+    overall_cif <= 0 ||
+    overall_cif >= 1
+  ) {
+    stop("Invalid overall CIF.")
+  }
+
+  for (model in dca_data$models) {
+
+    # Baseline event probability threshold
+    z <- calculate_cr_tradeoff(
+      dca_data = dca_data,
+      model = model,
+      threshold = overall_cif,
+      test_cost = test_cost,
+      annual_tests = annual_tests
+    )
+
+    z$Scenario <- "Baseline CIF threshold"
+
+    results[[length(results) + 1L]] <- z
+
+    # Sensitivity-constrained scenarios
+    for (target in sensitivities) {
+
+      tmp <- tradeoff %>%
+        dplyr::filter(
+          Model == model,
+          is.finite(Sensitivity),
+          Sensitivity >= target
+        ) %>%
+        dplyr::arrange(
+          dplyr::desc(Tests_avoided),
+          dplyr::desc(Sensitivity)
+        )
+
+      if (nrow(tmp) > 0L) {
+
+        tmp <- tmp[1, , drop = FALSE]
+
+        tmp$Scenario <- paste0(
+          "Sensitivity >= ",
+          target * 100,
+          "%"
+        )
+
+        results[[
+          length(results) + 1L
+        ]] <- tmp
+      }
+    }
+  }
+
+  dplyr::bind_rows(results) %>%
+    dplyr::select(
+      Model,
+      Scenario,
+      dplyr::everything()
+    )
+}
+
+
+# ============================================================
+# 23. Health economic evaluation based on life-years gained
+# ============================================================
+
+calculate_cr_health_economics <- function(
+    tradeoff,
+    test_cost = 3730,
+    treatment_cost = 21300,
+    survival_gain_months = 2,
+    wtp = 200000,
+    annual_tests = 25000
+) {
+
+  required <- c(
+    "TP", "FP", "FN", "TN"
+  )
+
+  if (!all(required %in% names(tradeoff))) {
+    stop("Missing confusion matrix components.")
+  }
+
+  if (
+    !is.finite(wtp) ||
+    wtp <= 0
+  ) {
+    stop("Invalid willingness-to-pay threshold.")
+  }
+
+  # Convert survival gain to life-years
+  survival_gain <- survival_gain_months / 12
+
+  z <- tradeoff %>%
+    dplyr::mutate(
+
+      # ------------------------------------------------------
+      # Parameters
+      # ------------------------------------------------------
+
+      CGP_cost = test_cost,
+
+      Incremental_drug_cost = treatment_cost,
+
+      Survival_gain_LY = survival_gain,
+
+      WTP = wtp,
+
+      Annual_population = annual_tests,
+
+      # ------------------------------------------------------
+      # Universal CGP testing
+      # ------------------------------------------------------
+
+      Cost_CGP_all = test_cost,
+
+      Cost_drug_all =
+        (TP + FN) * treatment_cost,
+
+      Total_cost_all =
+        Cost_CGP_all + Cost_drug_all,
+
+      LY_all =
+        (TP + FN) * survival_gain,
+
+      # ------------------------------------------------------
+      # Selective CGP testing
+      # ------------------------------------------------------
+
+      Cost_CGP_selective =
+        (TP + FP) * test_cost,
+
+      Cost_drug_selective =
+        TP * treatment_cost,
+
+      Total_cost_selective =
+        Cost_CGP_selective +
+        Cost_drug_selective,
+
+      LY_selective =
+        TP * survival_gain,
+
+      # ------------------------------------------------------
+      # Cost savings relative to universal testing
+      # ------------------------------------------------------
+
+      CGP_cost_saved =
+        Cost_CGP_all -
+        Cost_CGP_selective,
+
+      Drug_cost_saved =
+        Cost_drug_all -
+        Cost_drug_selective,
+
+      Total_cost_saved =
+        Total_cost_all -
+        Total_cost_selective,
+
+      # ------------------------------------------------------
+      # Survival benefit lost
+      # ------------------------------------------------------
+
+      LY_lost =
+        LY_all - LY_selective,
+
+      Life_months_lost =
+        LY_lost * 12,
+
+      # ------------------------------------------------------
+      # Net monetary benefit
+      # ------------------------------------------------------
+
+      Health_NMB_all =
+        wtp * LY_all -
+        Total_cost_all,
+
+      Health_NMB_selective =
+        wtp * LY_selective -
+        Total_cost_selective,
+
+      Health_NMB_none = 0,
+
+      Health_NMB_vs_all =
+        Health_NMB_selective -
+        Health_NMB_all,
+
+      # ------------------------------------------------------
+      # Net health benefit (life-years)
+      # ------------------------------------------------------
+
+      NHB_all =
+        LY_all -
+        Total_cost_all / wtp,
+
+      NHB_selective =
+        LY_selective -
+        Total_cost_selective / wtp,
+
+      NHB_none = 0,
+
+      NHB_vs_all =
+        NHB_selective -
+        NHB_all,
+
+      # ------------------------------------------------------
+      # Cost-effectiveness ratios
+      # ------------------------------------------------------
+
+      ICER_all_vs_none =
+        dplyr::if_else(
+          LY_all > 0,
+          Total_cost_all / LY_all,
+          NA_real_
+        ),
+
+      ICER_selective_vs_none =
+        dplyr::if_else(
+          LY_selective > 0,
+          Total_cost_selective /
+            LY_selective,
+          NA_real_
+        ),
+
+      ICER_all_vs_selective =
+        dplyr::if_else(
+          LY_lost > 0,
+          Total_cost_saved / LY_lost,
+          NA_real_
+        ),
+
+      # ------------------------------------------------------
+      # Annual national scenario
+      # ------------------------------------------------------
+
+      Annual_CGP_cost_saved =
+        CGP_cost_saved * annual_tests,
+
+      Annual_drug_cost_saved =
+        Drug_cost_saved * annual_tests,
+
+      Annual_total_cost_saved =
+        Total_cost_saved * annual_tests,
+
+      Annual_LY_all =
+        LY_all * annual_tests,
+
+      Annual_LY_selective =
+        LY_selective * annual_tests,
+
+      Annual_LY_lost =
+        LY_lost * annual_tests,
+
+      Annual_health_NMB_all =
+        Health_NMB_all * annual_tests,
+
+      Annual_health_NMB_selective =
+        Health_NMB_selective * annual_tests,
+
+      Annual_health_NMB_vs_all =
+        Health_NMB_vs_all * annual_tests,
+
+      Annual_NHB_vs_all =
+        NHB_vs_all * annual_tests
+    )
+
+  return(z)
+}
+
+
+# ============================================================
+# 24. Sensitivity analysis across WTP thresholds
+# ============================================================
+
+calculate_cr_wtp_analysis <- function(
+    tradeoff,
+    test_cost = 3730,
+    treatment_cost = 21300,
+    survival_gain_months = 2,
+    annual_tests = 25000,
+    wtp_values = seq(
+      25000, 1000000, by = 5000
+    )
+) {
+
+  results <- lapply(
+
+    wtp_values,
+
+    function(wtp) {
+
+      calculate_cr_health_economics(
+        tradeoff = tradeoff,
+        test_cost = test_cost,
+        treatment_cost = treatment_cost,
+        survival_gain_months =
+          survival_gain_months,
+        wtp = wtp,
+        annual_tests = annual_tests
+      )
+    }
+  )
+
+  dplyr::bind_rows(results)
+}
+
+
+
