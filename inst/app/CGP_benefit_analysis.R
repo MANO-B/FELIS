@@ -423,7 +423,7 @@ CGP_benefit_analysis_logic <- function() {
 
                   predictors = fg_predictors,
 
-                  times = fg_result$times,
+                  times = seq_len(24) * 365.25 / 12,
 
                   v = 5L,
 
@@ -488,7 +488,10 @@ CGP_benefit_analysis_logic <- function() {
 
               {
                 evaluate_fg_cv(
-                  OUTPUT_DATA$CGP_fg_cv
+                  subset_fg_cv(
+                    OUTPUT_DATA$CGP_fg_cv,
+                    months = c(3, 6, 12, 24)
+                  )
                 )
               }
             ),
@@ -507,6 +510,42 @@ CGP_benefit_analysis_logic <- function() {
               fg_performance
           }
         }
+
+
+        # ============================================================
+        # Additional calibration and IBS
+        # ============================================================
+
+        OUTPUT_DATA$CGP_fg_calibration_metrics <- NULL
+        OUTPUT_DATA$CGP_fg_ibs <- NULL
+
+        if (!is.null(OUTPUT_DATA$CGP_fg_cv)) {
+
+          OUTPUT_DATA$CGP_fg_calibration_metrics <-
+            tryCatch(
+
+              calculate_fg_calibration(
+                subset_fg_cv(
+                  OUTPUT_DATA$CGP_fg_cv,
+                  months = c(3, 6, 12, 24)
+                )
+              ),
+
+              error = function(e) e
+            )
+
+          OUTPUT_DATA$CGP_fg_ibs <-
+            tryCatch(
+
+              calculate_fg_ibs(
+                OUTPUT_DATA$CGP_fg_cv,
+                horizons = c(12, 24)
+              ),
+
+              error = function(e) e
+            )
+        }
+
 
 
         # ============================================================
@@ -941,6 +980,74 @@ CGP_benefit_analysis_logic <- function() {
                   )
                 )
               },
+
+
+              shiny::tags$h4(
+                "10. Additional predictive performance"
+              ),
+
+              shiny::tags$h5(
+                "10.1. Calibration intercept and slope"
+              ),
+
+              shiny::tags$pre({
+
+                z <- OUTPUT_DATA$CGP_fg_calibration_metrics
+
+                if (is.null(z)) {
+
+                  "Calibration metrics not available."
+
+                } else if (inherits(z, "error")) {
+
+                  conditionMessage(z)
+
+                } else {
+
+                  paste(
+                    capture.output(
+                      print(
+                        z,
+                        row.names = FALSE,
+                        digits = 4
+                      )
+                    ),
+                    collapse = "\n"
+                  )
+                }
+              }),
+
+              shiny::tags$h5(
+                "10.2. Integrated Brier score"
+              ),
+
+              shiny::tags$pre({
+
+                z <- OUTPUT_DATA$CGP_fg_ibs
+
+                if (is.null(z)) {
+
+                  "IBS not available."
+
+                } else if (inherits(z, "error")) {
+
+                  conditionMessage(z)
+
+                } else {
+
+                  paste(
+                    capture.output(
+                      print(
+                        z$ibs,
+                        row.names = FALSE,
+                        digits = 4
+                      )
+                    ),
+                    collapse = "\n"
+                  )
+                }
+              }),
+
 
               size = "l",
               easyClose = TRUE,
@@ -3725,6 +3832,19 @@ output$figure_CGP_fg_nomogram <- shiny::renderPlot({
 # Fine-Gray calibration plot
 # ============================================================
 
+pmax_plot <- min(
+  1,
+  max(
+    0.5,
+    ceiling(
+      max(
+        OUTPUT_DATA$CGP_fg_cv_predictions$Risk_12m,
+        na.rm = TRUE
+      ) * 10
+    ) / 10
+  )
+)
+
 output$figure_CGP_fg_calibration <-
   shiny::renderPlot({
 
@@ -3743,6 +3863,9 @@ output$figure_CGP_fg_calibration <-
       method = "nne",
 
       cens.method = "local",
+
+      xlim = c(0, pmax_plot),
+      ylim = c(0, pmax_plot),
 
       xlab = "Predicted 12-month probability",
 

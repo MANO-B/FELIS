@@ -1727,3 +1727,388 @@ evaluate_fg_cv <- function(
   )
 }
 
+
+# ============================================================
+# 10. Calibration intercept and slope with IPCW
+# ============================================================
+
+calculate_fg_calibration <- function(
+    cv_result,
+    eps = 1e-8
+) {
+
+  d <- as.data.frame(
+    cv_result$predictions
+  )
+
+  times <- cv_result$times
+
+  # Estimate marginal censoring distribution
+  fit_censor <- survival::survfit(
+    survival::Surv(
+      cr_time,
+      cr_status == 0L
+    ) ~ 1,
+    data = d
+  )
+
+  # Evaluate G(t) or G(t-)
+  G <- function(t, left_limit = FALSE) {
+
+    idx <- findInterval(
+      t,
+      fit_censor$time,
+      left.open = left_limit
+    )
+
+    c(1, fit_censor$surv)[idx + 1L]
+  }
+
+  # Evaluate calibration at each time horizon
+  results <- lapply(times, function(t) {
+
+    months <- round(t / 365.25 * 12)
+
+    risk_column <- paste0(
+      "Risk_", months, "m"
+    )
+
+    p <- d[[risk_column]]
+
+    if (is.null(p)) {
+      stop("Missing prediction: ", risk_column)
+    }
+
+    # Event of interest before horizon
+    event1 <- d$cr_status == 1L &
+      d$cr_time <= t
+
+    # Competing event before horizon
+    event2 <- d$cr_status == 2L &
+      d$cr_time <= t
+
+    # Event-free beyond horizon
+    event_free <- d$cr_time > t
+
+    # Known binary outcomes
+    known <- event1 | event2 | event_free
+
+    y <- as.integer(event1)
+
+    w <- numeric(nrow(d))
+
+    # Events before horizon:
+    # inverse probability of being uncensored
+    event_idx <- event1 | event2
+
+    w[event_idx] <- 1 / G(
+      d$cr_time[event_idx],
+      left_limit = TRUE
+    )
+
+    # Event-free beyond horizon
+    w[event_free] <- 1 / G(t)
+
+    if (any(!is.finite(w[known]))) {
+      stop(
+        "Invalid IPCW at ",
+        months,
+        " months."
+      )
+    }
+
+    # Avoid log(0) and log(-log(0))
+    p_safe <- pmin(
+      pmax(p, eps),
+      1 - eps
+    )
+
+    lp <- log(-log1p(-p_safe))
+
+    cal_data <- data.frame(
+      y = y[known],
+      lp = lp[known],
+      weight = w[known]
+    )
+
+    # Calibration intercept
+    # Slope fixed at 1
+    fit_intercept <- stats::glm(
+      y ~ offset(lp),
+      data = cal_data,
+      weights = weight,
+      family = stats::quasibinomial(
+        link = "cloglog"
+      )
+    )
+
+    # Calibration slope
+    fit_slope <- stats::glm(
+      y ~ lp,
+      data = cal_data,
+      weights = weight,
+      family = stats::quasibinomial(
+        link = "cloglog"
+      )
+    )
+
+    if (
+      !fit_intercept$converged ||
+      !fit_slope$converged
+    ) {
+      stop(
+        "Calibration model did not converge at ",
+        months,
+        " months."
+      )
+    }
+
+    data.frame(
+      Months = months,
+
+      Intercept = unname(
+        coef(fit_intercept)[1]
+      ),
+
+      Slope = unname(
+        coef(fit_slope)["lp"]
+      ),
+
+      N_known = sum(known),
+
+      G_t = G(t),
+
+      Max_IPCW = max(w[known]),
+
+      N_clipped = sum(
+        p < eps | p > 1 - eps
+      ),
+
+      Effective_N = sum(w)^2 /
+        sum(w^2)
+    )
+  })
+
+  dplyr::bind_rows(results)
+}
+
+# ============================================================
+# 11. Select prediction horizons
+# ============================================================
+
+subset_fg_cv <- function(
+    cv_result,
+    months = c(3, 6, 12, 24)
+) {
+
+  all_months <- round(
+    cv_result$times / 365.25 * 12
+  )
+
+  idx <- match(months, all_months)
+
+  if (anyNA(idx)) {
+    stop("Requested prediction horizon unavailable.")
+  }
+
+  out <- cv_result
+
+  out$times <- cv_result$times[idx]
+
+  out$calibration <- cv_result$calibration[
+    match(
+      months,
+      cv_result$calibration$Months
+    ),
+    ,
+    drop = FALSE
+  ]
+
+  out$predictions <- cv_result$predictions %>%
+    dplyr::select(
+      ID,
+      cr_time,
+      cr_status,
+      Fold,
+      dplyr::all_of(
+        paste0("Risk_", months, "m")
+      )
+    )
+
+  return(out)
+}
+
+
+# ============================================================
+# 12. Integrated Brier score
+# ============================================================
+
+calculate_fg_ibs <- function(
+    cv_result,
+    horizons = c(12, 24)
+) {
+
+  d <- as.data.frame(
+    cv_result$predictions
+  )
+
+  times <- cv_result$times
+
+  months <- round(
+    times / 365.25 * 12
+  )
+
+  risk_columns <- paste0(
+    "Risk_", months, "m"
+  )
+
+  risk_matrix <- as.matrix(
+    d[, risk_columns, drop = FALSE]
+  )
+
+  storage.mode(risk_matrix) <- "double"
+
+  if (any(d$cr_status == 1L &
+          d$cr_time == 0)) {
+    stop(
+      "Treatment events at time zero: ",
+      "BS(0) must be evaluated separately."
+    )
+  }
+
+  # Brier scores at monthly intervals
+  score <- riskRegression::Score(
+    object = list(
+      "Fine-Gray" = risk_matrix
+    ),
+
+    formula = Hist(
+      cr_time,
+      cr_status
+    ) ~ 1,
+
+    data = d,
+    cause = 1,
+    times = times,
+
+    metrics = "Brier",
+
+    cens.method = "ipcw",
+    cens.model = "km",
+
+    null.model = TRUE,
+    conf.int = FALSE,
+    se.fit = FALSE,
+    contrasts = FALSE,
+
+    split.method = "none",
+
+    progress.bar = 0
+  )
+
+  brier <- as.data.frame(
+    score$Brier$score
+  )
+
+  brier$Months <- round(
+    brier$times / 365.25 * 12
+  )
+
+  models <- unique(
+    as.character(brier$model)
+  )
+
+  # Trapezoidal integration
+  integrate_brier <- function(x, y) {
+
+    sum(
+      diff(x) *
+        (head(y, -1) + tail(y, -1)) / 2
+    )
+  }
+
+  results <- lapply(
+    horizons,
+
+    function(h) {
+
+      do.call(
+        rbind,
+
+        lapply(models, function(m) {
+
+          z <- brier[
+            as.character(brier$model) == m &
+              brier$Months <= h,
+            ,
+            drop = FALSE
+          ]
+
+          z <- z[
+            order(z$times),
+            ,
+            drop = FALSE
+          ]
+
+          if (!identical(
+            as.integer(z$Months),
+            seq_len(h)
+          )) {
+            stop(
+              "Incomplete Brier score grid: ",
+              m,
+              ", ",
+              h,
+              " months."
+            )
+          }
+
+          # BS(0) = 0, provided no
+          # treatment events at time zero
+          x <- c(0, z$times)
+          y <- c(0, z$Brier)
+
+          ibs <- integrate_brier(x, y) /
+            max(x)
+
+          data.frame(
+            Model = m,
+            Months = h,
+            IBS = ibs
+          )
+        })
+      )
+    }
+  )
+
+  ibs_table <- dplyr::bind_rows(results)
+
+  null_ibs <- ibs_table %>%
+    dplyr::filter(Model == "Null model") %>%
+    dplyr::select(
+      Months,
+      Null_IBS = IBS
+    )
+
+  ibs_table <- ibs_table %>%
+    dplyr::left_join(
+      null_ibs,
+      by = "Months"
+    ) %>%
+    dplyr::mutate(
+      Integrated_IPA = ifelse(
+        Null_IBS > 0,
+        1 - IBS / Null_IBS,
+        NA_real_
+      )
+    )
+
+  return(
+    list(
+      ibs = ibs_table,
+      brier = brier,
+      score = score
+    )
+  )
+}
+
