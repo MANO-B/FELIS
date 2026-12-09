@@ -555,10 +555,7 @@ CGP_benefit_analysis_logic <- function() {
         OUTPUT_DATA$CGP_cr_rf_error <- NULL
         OUTPUT_DATA$CGP_cr_comparison <- NULL
 
-        if (
-          identical(input$machine_learning, "Yes") &&
-          !is.null(OUTPUT_DATA$CGP_fg_cv)
-        ) {
+        if (!is.null(OUTPUT_DATA$CGP_fg_cv)) {
 
           rf_cv <- tryCatch(
 
