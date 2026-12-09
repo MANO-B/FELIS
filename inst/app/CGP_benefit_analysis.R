@@ -650,6 +650,7 @@ CGP_benefit_analysis_logic <- function() {
                   rf_cv = OUTPUT_DATA$CGP_cr_rf_cv,
                   months = 12L
                 )
+                dca_data <- prepare_cr_ipcw(dca_data)
 
                 shiny::setProgress(
                   value = 0.2,
@@ -1734,6 +1735,14 @@ CGP_benefit_analysis_logic <- function() {
                   shiny::plotOutput(
                     "figure_CGP_cr_health_NHB",
                     height = "450px"
+                  ),
+                  shiny::tags$h5(
+                    "13.6. Comparison of testing strategies"
+                  ),
+
+                  shiny::plotOutput(
+                    "figure_CGP_cr_strategy_NMB",
+                    height = "500px"
                   )
                 )
               },
@@ -4999,6 +5008,87 @@ output$figure_CGP_cr_health_NHB <-
         x = "Willingness to pay (USD per LY gained)",
         y = "Incremental net health benefit (LY)",
         color = NULL
+      ) +
+
+      ggplot2::theme_bw() +
+
+      ggplot2::theme(
+        legend.position = "bottom"
+      )
+
+  }, res = 110)
+
+
+# ============================================================
+# Compare absolute incremental NMB of testing strategies
+# ============================================================
+
+output$figure_CGP_cr_strategy_NMB <-
+  shiny::renderPlot({
+
+    z <- OUTPUT_DATA$CGP_cr_wtp_analysis
+
+    shiny::req(z)
+
+    # Fine-Gray scenarios
+    selective <- z %>%
+      dplyr::filter(
+        Model == "FineGray"
+      ) %>%
+      dplyr::transmute(
+        WTP,
+        Strategy = Scenario,
+        NMB = Annual_health_NMB_selective
+      )
+
+    # Universal testing
+    all_testing <- z %>%
+      dplyr::distinct(
+        WTP,
+        Annual_health_NMB_all
+      ) %>%
+      dplyr::transmute(
+        WTP,
+        Strategy = "Test all",
+        NMB = Annual_health_NMB_all
+      )
+
+    # No testing
+    no_testing <- z %>%
+      dplyr::distinct(WTP) %>%
+      dplyr::mutate(
+        Strategy = "Test none",
+        NMB = 0
+      )
+
+    plot_data <- dplyr::bind_rows(
+      selective,
+      all_testing,
+      no_testing
+    )
+
+    ggplot2::ggplot(
+      plot_data,
+      ggplot2::aes(
+        x = WTP,
+        y = NMB / 1e6,
+        color = Strategy
+      )
+    ) +
+
+      ggplot2::geom_line(
+        linewidth = 0.9
+      ) +
+
+      ggplot2::scale_x_continuous(
+        labels = scales::label_dollar()
+      ) +
+
+      ggplot2::labs(
+        x = "Willingness to pay (USD per LY)",
+        y = "Annual NMB (million USD)",
+        color = NULL,
+        title = "Comparison of CGP testing strategies"
       ) +
 
       ggplot2::theme_bw() +

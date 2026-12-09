@@ -3044,38 +3044,46 @@ calculate_cr_tradeoff <- function(
   q <- mean(selected)
 
   # Overall CIF
-  overall_cif <- estimate_cif_at_time(
-    time = d$cr_time,
-    status = d$cr_status,
-    horizon = horizon
-  )
 
-  # CIF in selected patients
-  cif_selected <- if (N_selected > 0L) {
+  # Fixed overall event probability
+  overall_cif <- dca_data$overall_cif_ipcw
 
-    estimate_cif_at_time(
-      time = d$cr_time[selected],
-      status = d$cr_status[selected],
-      horizon = horizon
-    )
+  if (is.null(overall_cif)) {
+    stop("Common IPCW has not been prepared.")
+  }
 
+  # Weighted confusion matrix
+  TP <- sum(d$IPCW_event[selected])
+
+  FN <- sum(d$IPCW_event[!selected])
+
+  FP <- sum(d$IPCW_nonevent[selected])
+
+  TN <- sum(d$IPCW_nonevent[!selected])
+
+  # Weighted probability of selection
+  q_weighted <- TP + FP
+
+  # Conditional event probabilities
+  cif_selected <- if (TP + FP > 0) {
+    TP / (TP + FP)
   } else {
     NA_real_
   }
 
-  # CIF in excluded patients
-  cif_not_selected <-
-    if (N_not_selected > 0L) {
+  cif_not_selected <- if (FN + TN > 0) {
+    FN / (FN + TN)
+  } else {
+    NA_real_
+  }
 
-      estimate_cif_at_time(
-        time = d$cr_time[!selected],
-        status = d$cr_status[!selected],
-        horizon = horizon
-      )
+  # Verify fixed reference
+  if (
+    abs(TP + FN - overall_cif) > 1e-10
+  ) {
+    stop("Inconsistent overall event probability.")
+  }
 
-    } else {
-      NA_real_
-    }
 
   # Expected confusion matrix proportions
   TP <- if (N_selected > 0L) {
@@ -3169,6 +3177,10 @@ calculate_cr_tradeoff <- function(
       Testing_rate = q,
 
       Tests_avoided = 1 - q,
+
+      Testing_rate_IPCW = q_weighted,
+
+      Overall_CIF_IPCW = overall_cif,
 
       TP = TP,
       FP = FP,
@@ -3279,11 +3291,7 @@ summarize_cr_tradeoff <- function(
 
   d <- dca_data$data
 
-  overall_cif <- estimate_cif_at_time(
-    time = d$cr_time,
-    status = d$cr_status,
-    horizon = dca_data$horizon
-  )
+  overall_cif <- dca_data$overall_cif_ipcw
 
   if (
     !is.finite(overall_cif) ||
@@ -3403,20 +3411,20 @@ calculate_cr_health_economics <- function(
       Cost_CGP_all = test_cost,
 
       Cost_drug_all =
-        (TP + FN) * treatment_cost,
+        Overall_CIF_IPCW * treatment_cost,
+
+      LY_all =
+        Overall_CIF_IPCW * survival_gain,
 
       Total_cost_all =
         Cost_CGP_all + Cost_drug_all,
-
-      LY_all =
-        (TP + FN) * survival_gain,
 
       # ------------------------------------------------------
       # Selective CGP testing
       # ------------------------------------------------------
 
       Cost_CGP_selective =
-        (TP + FP) * test_cost,
+        Testing_rate * test_cost,
 
       Cost_drug_selective =
         TP * treatment_cost,
@@ -3589,6 +3597,95 @@ calculate_cr_wtp_analysis <- function(
   )
 
   dplyr::bind_rows(results)
+}
+
+
+# ============================================================
+# 25. Common IPCW for competing risk economic evaluation
+# ============================================================
+
+prepare_cr_ipcw <- function(
+    dca_data
+) {
+
+  d <- dca_data$data
+  horizon <- dca_data$horizon
+
+  # Marginal Kaplan-Meier censoring distribution
+  fit_censor <- survival::survfit(
+    survival::Surv(
+      cr_time,
+      cr_status == 0L
+    ) ~ 1,
+    data = d
+  )
+
+  G <- function(t, left_limit = FALSE) {
+
+    idx <- findInterval(
+      t,
+      fit_censor$time,
+      left.open = left_limit
+    )
+
+    c(1, fit_censor$surv)[idx + 1L]
+  }
+
+  # Treatment before the prediction horizon
+  event1 <- d$cr_status == 1L &
+    d$cr_time <= horizon
+
+  # Competing death before the horizon
+  event2 <- d$cr_status == 2L &
+    d$cr_time <= horizon
+
+  # Event-free beyond the horizon
+  event_free <- d$cr_time > horizon
+
+  known <- event1 | event2 | event_free
+
+  w <- numeric(nrow(d))
+
+  event_idx <- event1 | event2
+
+  w[event_idx] <- 1 / G(
+    d$cr_time[event_idx],
+    left_limit = TRUE
+  )
+
+  w[event_free] <- 1 / G(horizon)
+
+  if (any(!is.finite(w[known]))) {
+    stop("Invalid IPCW.")
+  }
+
+  if (sum(w) <= 0) {
+    stop("No evaluable observations.")
+  }
+
+  # Normalized IPCW
+  w <- w / sum(w)
+
+  # Weighted event and non-event probabilities
+  d$IPCW_event <- w * as.integer(event1)
+
+  d$IPCW_nonevent <- w *
+    as.integer(!event1)
+
+  # Fixed reference event probability
+  overall_cif <- sum(d$IPCW_event)
+
+  dca_data$data <- d
+
+  dca_data$overall_cif_ipcw <-
+    overall_cif
+
+  dca_data$G_horizon <- G(horizon)
+
+  dca_data$effective_N <-
+    1 / sum(w^2)
+
+  return(dca_data)
 }
 
 
