@@ -3761,3 +3761,531 @@ validate_cr_health_economics <- function(
 }
 
 
+# ============================================================
+# 27. Bootstrap clinical parameters for PSA
+# ============================================================
+
+bootstrap_cr_strategies <- function(
+    dca_data,
+    scenarios,
+    n_boot = 1000L,
+    seed = 12345L,
+    progress = NULL
+) {
+
+  d <- as.data.frame(dca_data$data)
+
+  N <- nrow(d)
+
+  K <- nrow(scenarios)
+
+  if (N == 0L || K == 0L) {
+    stop("Empty PSA input.")
+  }
+
+  # Fixed OOF classification thresholds
+  selected <- vapply(
+    seq_len(K),
+
+    function(k) {
+
+      as.numeric(
+        d[[scenarios$Model[k]]] >=
+          scenarios$Threshold[k]
+      )
+    },
+
+    numeric(N)
+  )
+
+  strategy_names <- paste(
+    scenarios$Model,
+    scenarios$Scenario,
+    sep = ": "
+  )
+
+  colnames(selected) <- strategy_names
+
+  set.seed(seed)
+
+  boot_prevalence <- numeric(n_boot)
+
+  boot_tp <- matrix(
+    NA_real_,
+    nrow = n_boot,
+    ncol = K
+  )
+
+  boot_testing <- matrix(
+    NA_real_,
+    nrow = n_boot,
+    ncol = K
+  )
+
+  colnames(boot_tp) <- strategy_names
+
+  colnames(boot_testing) <- strategy_names
+
+  for (b in seq_len(n_boot)) {
+
+    idx <- sample.int(
+      N,
+      size = N,
+      replace = TRUE
+    )
+
+    # Patient-level bootstrap
+    db <- dca_data
+
+    db$data <- d[
+      idx,
+      ,
+      drop = FALSE
+    ]
+
+    # Re-estimate censoring distribution
+    db <- prepare_cr_ipcw(db)
+
+    # Shared treatment event probability
+    boot_prevalence[b] <-
+      db$overall_cif_ipcw
+
+    # Same bootstrap patients for all strategies
+    sb <- selected[
+      idx,
+      ,
+      drop = FALSE
+    ]
+
+    # Testing rate from observed classification
+    boot_testing[b, ] <- colMeans(sb)
+
+    # IPCW-adjusted true-positive proportions
+    boot_tp[b, ] <- as.numeric(
+      crossprod(
+        db$data$IPCW_event,
+        sb
+      )
+    )
+
+    if (
+      any(
+        boot_tp[b, ] >
+        boot_prevalence[b] + 1e-10
+      )
+    ) {
+      stop("Invalid bootstrap TP estimates.")
+    }
+
+    if (
+      is.function(progress) &&
+      (b %% 25L == 0L || b == n_boot)
+    ) {
+      progress(b, n_boot)
+    }
+  }
+
+  return(
+    list(
+      prevalence = boot_prevalence,
+      tp = boot_tp,
+      testing = boot_testing,
+      strategies = strategy_names,
+      scenarios = scenarios,
+      n_boot = n_boot,
+      seed = seed
+    )
+  )
+}
+
+
+# ============================================================
+# 28. Probabilistic health economic analysis
+# ============================================================
+
+simulate_cr_psa <- function(
+    boot,
+    n_sim = 10000L,
+    test_cost = 3730,
+    treatment_cost_mean = 21300,
+    treatment_cost_sd = 7900,
+    survival_gain_mean = 2,
+    survival_gain_sd = 0.37,
+    annual_tests = 25000,
+    wtp = 200000,
+    seed = 12346L
+) {
+
+  set.seed(seed)
+
+  # ----------------------------------------------------------
+  # Clinical parameter uncertainty
+  # ----------------------------------------------------------
+
+  idx <- sample.int(
+    boot$n_boot,
+    size = n_sim,
+    replace = TRUE
+  )
+
+  p <- boot$prevalence[idx]
+
+  tp <- boot$tp[
+    idx,
+    ,
+    drop = FALSE
+  ]
+
+  q <- boot$testing[
+    idx,
+    ,
+    drop = FALSE
+  ]
+
+  # ----------------------------------------------------------
+  # Treatment cost uncertainty: gamma distribution
+  # ----------------------------------------------------------
+
+  shape <- (
+    treatment_cost_mean /
+      treatment_cost_sd
+  )^2
+
+  scale <- treatment_cost_sd^2 /
+    treatment_cost_mean
+
+  drug_cost <- stats::rgamma(
+    n_sim,
+    shape = shape,
+    scale = scale
+  )
+
+  # ----------------------------------------------------------
+  # Survival gain uncertainty: normal distribution
+  # ----------------------------------------------------------
+
+  gain_months <- stats::rnorm(
+    n_sim,
+    mean = survival_gain_mean,
+    sd = survival_gain_sd
+  )
+
+  gain_ly <- gain_months / 12
+
+  # ----------------------------------------------------------
+  # Universal testing
+  # ----------------------------------------------------------
+
+  cost_all <- (
+    test_cost + p * drug_cost
+  ) * annual_tests
+
+  ly_all <- p *
+    gain_ly *
+    annual_tests
+
+  # ----------------------------------------------------------
+  # Selective testing
+  # ----------------------------------------------------------
+
+  cost_selective <- (
+    q * test_cost +
+      sweep(tp, 1, drug_cost, "*")
+  ) * annual_tests
+
+  ly_selective <- sweep(
+    tp,
+    1,
+    gain_ly,
+    "*"
+  ) * annual_tests
+
+  # ----------------------------------------------------------
+  # Assemble all strategies
+  # ----------------------------------------------------------
+
+  costs <- cbind(
+    "Test none" = rep(0, n_sim),
+    "Test all" = cost_all,
+    cost_selective
+  )
+
+  effects <- cbind(
+    "Test none" = rep(0, n_sim),
+    "Test all" = ly_all,
+    ly_selective
+  )
+
+  nmb <- wtp * effects - costs
+
+  cost_saved <- sweep(
+    cost_selective,
+    1,
+    cost_all,
+    function(x, y) y - x
+  )
+
+  ly_lost <- sweep(
+    ly_selective,
+    1,
+    ly_all,
+    function(x, y) y - x
+  )
+
+  delta_nmb <- cost_saved -
+    wtp * ly_lost
+
+  delta_nhb <- delta_nmb / wtp
+
+  fn <- sweep(
+    tp,
+    1,
+    p,
+    function(x, y) y - x
+  )
+
+  sensitivity <- sweep(
+    tp,
+    1,
+    p,
+    "/"
+  )
+
+  # ----------------------------------------------------------
+  # Summarize uncertainty
+  # ----------------------------------------------------------
+
+  summarize_matrix <- function(x, metric) {
+
+    data.frame(
+      Strategy = colnames(x),
+
+      Metric = metric,
+
+      Mean = colMeans(
+        x,
+        na.rm = TRUE
+      ),
+
+      Median = apply(
+        x, 2, stats::median,
+        na.rm = TRUE
+      ),
+
+      Lower = apply(
+        x, 2, stats::quantile,
+        probs = 0.025,
+        na.rm = TRUE
+      ),
+
+      Upper = apply(
+        x, 2, stats::quantile,
+        probs = 0.975,
+        na.rm = TRUE
+      ),
+
+      row.names = NULL
+    )
+  }
+
+  summary <- dplyr::bind_rows(
+
+    summarize_matrix(
+      cost_saved,
+      "Cost saved"
+    ),
+
+    summarize_matrix(
+      ly_lost,
+      "Life-years lost"
+    ),
+
+    summarize_matrix(
+      delta_nmb,
+      "Incremental NMB vs all"
+    ),
+
+    summarize_matrix(
+      delta_nhb,
+      "Incremental NHB vs all"
+    ),
+
+    summarize_matrix(
+      fn * annual_tests,
+      "Missed treatment opportunities"
+    ),
+
+    summarize_matrix(
+      (1 - q) * annual_tests,
+      "Tests avoided"
+    ),
+
+    summarize_matrix(
+      sensitivity,
+      "Sensitivity"
+    ),
+
+    summarize_matrix(
+      nmb,
+      "NMB vs none"
+    )
+  )
+
+  # ----------------------------------------------------------
+  # Probability of meeting sensitivity targets
+  # ----------------------------------------------------------
+
+  target <- dplyr::case_when(
+
+    boot$scenarios$Scenario ==
+      "Sensitivity >= 90%" ~ 0.90,
+
+    boot$scenarios$Scenario ==
+      "Sensitivity >= 95%" ~ 0.95,
+
+    boot$scenarios$Scenario ==
+      "Sensitivity >= 99%" ~ 0.99,
+
+    TRUE ~ NA_real_
+  )
+
+  target_summary <- data.frame(
+
+    Strategy = boot$strategies,
+
+    Target = target,
+
+    Probability_target_met = vapply(
+      seq_along(target),
+
+      function(k) {
+
+        if (is.na(target[k])) {
+          return(NA_real_)
+        }
+
+        mean(
+          sensitivity[, k] >= target[k],
+          na.rm = TRUE
+        )
+      },
+
+      numeric(1)
+    )
+  )
+
+  return(
+    list(
+      costs = costs,
+      effects = effects,
+      nmb = nmb,
+      cost_saved = cost_saved,
+      ly_lost = ly_lost,
+      delta_nmb = delta_nmb,
+      delta_nhb = delta_nhb,
+      sensitivity = sensitivity,
+      target_summary = target_summary,
+      summary = summary,
+      drug_cost = drug_cost,
+      gain_months = gain_months,
+      prevalence = p,
+      wtp = wtp,
+      n_sim = n_sim,
+      annual_tests = annual_tests
+    )
+  )
+}
+
+
+# ============================================================
+# 29. Cost-effectiveness acceptability curves
+# ============================================================
+
+calculate_cr_ceac <- function(
+    psa,
+    wtp_values = seq(
+      0,
+      1000000,
+      by = 5000
+    )
+) {
+
+  C <- psa$costs
+
+  E <- psa$effects
+
+  strategy_names <- colnames(C)
+
+  K <- ncol(C)
+
+  n_sim <- nrow(C)
+
+  results <- lapply(
+
+    wtp_values,
+
+    function(wtp) {
+
+      nmb <- wtp * E - C
+
+      # Maximum NMB in each simulation
+      best <- apply(
+        nmb,
+        1,
+        max
+      )
+
+      # Split credit equally in case of ties
+      winners <- abs(
+        sweep(nmb, 1, best, "-")
+      ) < 1e-8
+
+      credit <- winners /
+        rowSums(winners)
+
+      prob <- colMeans(credit)
+
+      expected_nmb <- colMeans(nmb)
+
+      data.frame(
+
+        WTP = wtp,
+
+        Strategy = strategy_names,
+
+        Probability_optimal = prob,
+
+        Expected_NMB = expected_nmb,
+
+        MCSE = apply(
+          credit,
+          2,
+          stats::sd
+        ) / sqrt(n_sim),
+
+        Max_expected_NMB =
+          abs(
+            expected_nmb -
+              max(expected_nmb)
+          ) < 1e-8
+      )
+    }
+  )
+
+  result <- dplyr::bind_rows(results)
+
+  check <- result %>%
+    dplyr::group_by(WTP) %>%
+    dplyr::summarise(
+      Total = sum(Probability_optimal),
+      .groups = "drop"
+    )
+
+  if (any(abs(check$Total - 1) > 1e-10)) {
+    stop("Invalid CEAC probabilities.")
+  }
+
+  return(result)
+}
+
+

@@ -797,6 +797,124 @@ CGP_benefit_analysis_logic <- function() {
           }
         }
 
+
+        # ============================================================
+        # Probabilistic sensitivity analysis
+        # ============================================================
+
+        OUTPUT_DATA$CGP_cr_psa <- NULL
+        OUTPUT_DATA$CGP_cr_ceac <- NULL
+        OUTPUT_DATA$CGP_cr_psa_error <- NULL
+
+        if (
+          !is.null(OUTPUT_DATA$CGP_cr_dca) &&
+          !is.null(OUTPUT_DATA$CGP_cr_health_summary)
+        ) {
+
+          psa_result <- tryCatch(
+
+            shiny::withProgress(
+
+              message = "Probabilistic sensitivity analysis",
+
+              value = 0,
+
+              {
+
+                shiny::setProgress(
+                  value = 0,
+                  detail = "Patient-level bootstrap"
+                )
+
+                boot <- bootstrap_cr_strategies(
+
+                  dca_data =
+                    OUTPUT_DATA$CGP_cr_dca$data,
+
+                  scenarios =
+                    OUTPUT_DATA$CGP_cr_health_summary,
+
+                  n_boot = 1000L,
+
+                  seed = 12345L,
+
+                  progress = function(b, B) {
+
+                    shiny::setProgress(
+                      value = 0.8 * b / B,
+
+                      detail = paste0(
+                        "Bootstrap ",
+                        b,
+                        " / ",
+                        B
+                      )
+                    )
+                  }
+                )
+
+                shiny::setProgress(
+                  value = 0.8,
+
+                  detail = "Monte Carlo simulation"
+                )
+
+                psa <- simulate_cr_psa(
+
+                  boot = boot,
+
+                  n_sim = 10000L,
+
+                  test_cost = 3730,
+
+                  treatment_cost_mean = 21300,
+
+                  treatment_cost_sd = 7900,
+
+                  survival_gain_mean = 2,
+
+                  survival_gain_sd = 0.37,
+
+                  annual_tests = 25000,
+
+                  wtp = 200000,
+
+                  seed = 12346L
+                )
+
+                shiny::setProgress(
+                  value = 0.9,
+                  detail = "Calculating CEAC"
+                )
+
+                ceac <- calculate_cr_ceac(psa)
+
+                list(
+                  psa = psa,
+                  ceac = ceac
+                )
+              }
+            ),
+
+            error = function(e) e
+          )
+
+          if (inherits(psa_result, "error")) {
+
+            OUTPUT_DATA$CGP_cr_psa_error <-
+              conditionMessage(psa_result)
+
+          } else {
+
+            OUTPUT_DATA$CGP_cr_psa <-
+              psa_result$psa
+
+            OUTPUT_DATA$CGP_cr_ceac <-
+              psa_result$ceac
+          }
+        }
+
+
         # ============================================================
         # Fine-Gray regression: Shiny diagnostic modal
         # ============================================================
@@ -1774,7 +1892,229 @@ CGP_benefit_analysis_logic <- function() {
                         collapse = "\n"
                       )
                     }
-                  })
+                  }),
+
+                  shiny::tags$h4(
+                    "14. Probabilistic sensitivity analysis"
+                  ),
+
+                  if (!is.null(
+                    OUTPUT_DATA$CGP_cr_psa_error
+                  )) {
+
+                    shiny::tags$pre(
+                      OUTPUT_DATA$CGP_cr_psa_error
+                    )
+
+                  } else if (is.null(
+                    OUTPUT_DATA$CGP_cr_psa
+                  )) {
+
+                    shiny::tags$p(
+                      "PSA unavailable."
+                    )
+
+                  } else {
+
+                    psa <- OUTPUT_DATA$CGP_cr_psa
+
+                    ceac <- OUTPUT_DATA$CGP_cr_ceac
+
+                    psa_summary <- psa$summary %>%
+
+                      dplyr::filter(
+                        Metric %in% c(
+                          "Cost saved",
+                          "Life-years lost",
+                          "Incremental NMB vs all",
+                          "Missed treatment opportunities"
+                        )
+                      ) %>%
+
+                      dplyr::mutate(
+
+                        Mean = dplyr::if_else(
+                          Metric %in% c(
+                            "Cost saved",
+                            "Incremental NMB vs all"
+                          ),
+                          Mean / 1e6,
+                          Mean
+                        ),
+
+                        Lower = dplyr::if_else(
+                          Metric %in% c(
+                            "Cost saved",
+                            "Incremental NMB vs all"
+                          ),
+                          Lower / 1e6,
+                          Lower
+                        ),
+
+                        Upper = dplyr::if_else(
+                          Metric %in% c(
+                            "Cost saved",
+                            "Incremental NMB vs all"
+                          ),
+                          Upper / 1e6,
+                          Upper
+                        )
+                      ) %>%
+
+                      dplyr::select(
+                        Strategy,
+                        Metric,
+                        Mean,
+                        Lower,
+                        Upper
+                      )
+
+                    ceac_summary <- ceac %>%
+
+                      dplyr::filter(
+                        WTP %in% c(
+                          100000,
+                          200000,
+                          300000,
+                          500000,
+                          1000000
+                        )
+                      ) %>%
+
+                      dplyr::transmute(
+                        WTP,
+                        Strategy,
+
+                        Probability_pct =
+                          Probability_optimal * 100,
+
+                        Expected_NMB_MUSD =
+                          Expected_NMB / 1e6,
+
+                        MCSE_pct =
+                          MCSE * 100
+                      )
+
+                    shiny::tagList(
+
+                      shiny::tags$h5(
+                        "14.1. Simulation parameters"
+                      ),
+
+                      shiny::tags$pre(
+                        paste(
+                          capture.output(
+                            print(
+                              data.frame(
+
+                                Parameter = c(
+                                  "Incremental drug cost",
+                                  "RMST gain (months)",
+                                  "Treatment CIF"
+                                ),
+
+                                Mean = c(
+                                  mean(psa$drug_cost),
+                                  mean(psa$gain_months),
+                                  mean(psa$prevalence)
+                                ),
+
+                                SD = c(
+                                  sd(psa$drug_cost),
+                                  sd(psa$gain_months),
+                                  sd(psa$prevalence)
+                                )
+                              ),
+                              row.names = FALSE
+                            )
+                          ),
+                          collapse = "\n"
+                        )
+                      ),
+
+                      shiny::tags$h5(
+                        "14.2. PSA summary with 95% UI"
+                      ),
+
+                      shiny::tags$p(
+                        "Monetary values in million USD."
+                      ),
+
+                      shiny::tags$pre(
+                        paste(
+                          capture.output(
+                            print(
+                              psa_summary,
+                              row.names = FALSE,
+                              digits = 4
+                            )
+                          ),
+                          collapse = "\n"
+                        )
+                      ),
+
+                      shiny::tags$h5(
+                        "14.3. Probability of meeting sensitivity targets"
+                      ),
+
+                      shiny::tags$pre(
+                        paste(
+                          capture.output(
+                            print(
+                              psa$target_summary,
+                              row.names = FALSE,
+                              digits = 4
+                            )
+                          ),
+                          collapse = "\n"
+                        )
+                      ),
+
+                      shiny::tags$h5(
+                        "14.4. Cost-effectiveness probabilities"
+                      ),
+
+                      shiny::tags$pre(
+                        paste(
+                          capture.output(
+                            print(
+                              ceac_summary,
+                              row.names = FALSE,
+                              digits = 4
+                            )
+                          ),
+                          collapse = "\n"
+                        )
+                      ),
+
+                      shiny::tags$h5(
+                        "14.5. Cost-effectiveness acceptability curves"
+                      ),
+
+                      shiny::plotOutput(
+                        "figure_CGP_cr_CEAC",
+                        height = "550px"
+                      ),
+
+                      shiny::tags$h5(
+                        "14.6. Cost-effectiveness plane"
+                      ),
+
+                      shiny::plotOutput(
+                        "figure_CGP_cr_CEplane",
+                        height = "600px"
+                      ),
+
+                      shiny::tags$h5(
+                        "14.7. Incremental NMB with 95% UI"
+                      ),
+
+                      shiny::plotOutput(
+                        "figure_CGP_cr_PSA_NMB",
+                        height = "500px"
+                      )
+                    )
+                  }
                 )
               },
 
@@ -5130,6 +5470,236 @@ output$figure_CGP_cr_strategy_NMB <-
 
   }, res = 110)
 
+
+# ============================================================
+# Cost-effectiveness acceptability curve
+# ============================================================
+
+output$figure_CGP_cr_CEAC <-
+  shiny::renderPlot({
+
+    z <- OUTPUT_DATA$CGP_cr_ceac
+
+    shiny::req(z)
+
+    ggplot2::ggplot(
+
+      z,
+
+      ggplot2::aes(
+        x = WTP,
+        y = Probability_optimal,
+        color = Strategy
+      )
+    ) +
+
+      ggplot2::geom_line(
+        linewidth = 0.8
+      ) +
+
+      ggplot2::scale_x_continuous(
+        labels = scales::label_dollar()
+      ) +
+
+      ggplot2::scale_y_continuous(
+        labels = scales::label_percent(),
+        limits = c(0, 1)
+      ) +
+
+      ggplot2::labs(
+        x = "Willingness to pay (USD per LY)",
+        y = "Probability of being cost-effective",
+        color = NULL,
+        title = "Cost-effectiveness acceptability curves"
+      ) +
+
+      ggplot2::theme_bw() +
+
+      ggplot2::theme(
+        legend.position = "bottom"
+      ) +
+
+      ggplot2::guides(
+        color = ggplot2::guide_legend(
+          ncol = 2
+        )
+      )
+
+  }, res = 110)
+
+
+# ============================================================
+# Probabilistic cost-effectiveness plane
+# ============================================================
+
+output$figure_CGP_cr_CEplane <-
+  shiny::renderPlot({
+
+    z <- OUTPUT_DATA$CGP_cr_psa
+
+    shiny::req(z)
+
+    # Fine-Gray strategies only
+    k <- which(
+      grepl(
+        "^FineGray:",
+        colnames(z$cost_saved)
+      )
+    )
+
+    # Limit plotted points for readability
+    idx <- unique(
+      round(
+        seq(
+          1,
+          z$n_sim,
+          length.out = min(
+            2000,
+            z$n_sim
+          )
+        )
+      )
+    )
+
+    plot_data <- dplyr::bind_rows(
+
+      lapply(k, function(j) {
+
+        data.frame(
+
+          Strategy = sub(
+            "^FineGray: ",
+            "",
+            colnames(z$cost_saved)[j]
+          ),
+
+          LY_lost =
+            z$ly_lost[idx, j],
+
+          Cost_saved =
+            z$cost_saved[idx, j] / 1e6
+        )
+      })
+    )
+
+    ggplot2::ggplot(
+
+      plot_data,
+
+      ggplot2::aes(
+        x = LY_lost,
+        y = Cost_saved,
+        color = Strategy
+      )
+    ) +
+
+      ggplot2::geom_point(
+        alpha = 0.12,
+        size = 0.8
+      ) +
+
+      ggplot2::geom_abline(
+        intercept = 0,
+        slope = z$wtp / 1e6,
+        linetype = 2
+      ) +
+
+      ggplot2::geom_hline(
+        yintercept = 0,
+        color = "gray70"
+      ) +
+
+      ggplot2::geom_vline(
+        xintercept = 0,
+        color = "gray70"
+      ) +
+
+      ggplot2::facet_wrap(
+        ~ Strategy,
+        scales = "free",
+        ncol = 2
+      ) +
+
+      ggplot2::labs(
+        x = "Annual life-years lost",
+        y = "Annual cost savings (million USD)"
+      ) +
+
+      ggplot2::theme_bw() +
+
+      ggplot2::theme(
+        legend.position = "none"
+      )
+
+  }, res = 110)
+
+
+# ============================================================
+# Incremental NMB with uncertainty intervals
+# ============================================================
+
+output$figure_CGP_cr_PSA_NMB <-
+  shiny::renderPlot({
+
+    z <- OUTPUT_DATA$CGP_cr_psa
+
+    shiny::req(z)
+
+    plot_data <- z$summary %>%
+
+      dplyr::filter(
+        Metric == "Incremental NMB vs all"
+      )
+
+    ggplot2::ggplot(
+
+      plot_data,
+
+      ggplot2::aes(
+        x = reorder(
+          Strategy,
+          Mean
+        ),
+        y = Mean / 1e6
+      )
+    ) +
+
+      ggplot2::geom_hline(
+        yintercept = 0,
+        linetype = 2
+      ) +
+
+      ggplot2::geom_errorbar(
+        ggplot2::aes(
+          ymin = Lower / 1e6,
+          ymax = Upper / 1e6
+        ),
+        width = 0.2
+      ) +
+
+      ggplot2::geom_point(
+        size = 2.5
+      ) +
+
+      ggplot2::coord_flip() +
+
+      ggplot2::labs(
+        x = NULL,
+
+        y = paste0(
+          "Incremental NMB (million USD), ",
+          "WTP = $",
+          format(
+            z$wtp,
+            big.mark = ","
+          ),
+          "/LY"
+        )
+      ) +
+
+      ggplot2::theme_bw()
+
+  }, res = 110)
 
 # データを切り替える reactive
 selected_df <- reactive({
