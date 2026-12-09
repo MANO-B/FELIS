@@ -95,6 +95,7 @@ Imports:
     ComplexHeatmap,
     riskRegression,
     prodlim,
+    randomForestSRC,
     drawProteins
 Roxygen: list(markdown = TRUE)
 RoxygenNote: 7.3.3

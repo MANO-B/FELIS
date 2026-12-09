@@ -547,6 +547,84 @@ CGP_benefit_analysis_logic <- function() {
         }
 
 
+        # ============================================================
+        # Competing risks random forest
+        # ============================================================
+
+        OUTPUT_DATA$CGP_cr_rf_cv <- NULL
+        OUTPUT_DATA$CGP_cr_rf_error <- NULL
+        OUTPUT_DATA$CGP_cr_comparison <- NULL
+
+        if (
+          identical(input$machine_learning, "Yes") &&
+          !is.null(OUTPUT_DATA$CGP_fg_cv)
+        ) {
+
+          rf_cv <- tryCatch(
+
+            shiny::withProgress(
+
+              message = "Competing risks random forest",
+              value = 0,
+
+              {
+                cross_validate_cr_rf(
+                  data = Data_fg,
+
+                  fg_cv = OUTPUT_DATA$CGP_fg_cv,
+
+                  predictors = fg_predictors,
+
+                  ntree = 500L,
+
+                  nodesize = 30L,
+
+                  nsplit = 10L,
+
+                  seed = 12345L,
+
+                  progress = function(k, v) {
+
+                    shiny::setProgress(
+                      value = (k - 1) / v,
+
+                      detail = paste0(
+                        "Training RF fold ",
+                        k,
+                        " of ",
+                        v
+                      )
+                    )
+                  }
+                )
+              }
+            ),
+
+            error = function(e) e
+          )
+
+          if (inherits(rf_cv, "error")) {
+
+            OUTPUT_DATA$CGP_cr_rf_error <-
+              conditionMessage(rf_cv)
+
+          } else {
+
+            OUTPUT_DATA$CGP_cr_rf_cv <- rf_cv
+
+            OUTPUT_DATA$CGP_cr_comparison <-
+              tryCatch(
+
+                compare_cr_models(
+                  fg_cv = OUTPUT_DATA$CGP_fg_cv,
+                  rf_cv = rf_cv
+                ),
+
+                error = function(e) e
+              )
+          }
+        }
+
 
         # ============================================================
         # Fine-Gray regression: Shiny diagnostic modal
@@ -1048,6 +1126,155 @@ CGP_benefit_analysis_logic <- function() {
                 }
               }),
 
+              shiny::tags$h4(
+                "11. Competing risks random forest"
+              ),
+
+              if (!is.null(OUTPUT_DATA$CGP_cr_rf_error)) {
+
+                shiny::tags$pre(
+                  OUTPUT_DATA$CGP_cr_rf_error
+                )
+
+              } else if (is.null(OUTPUT_DATA$CGP_cr_rf_cv)) {
+
+                shiny::tags$p(
+                  "Random forest not performed."
+                )
+
+              } else {
+
+                rf <- OUTPUT_DATA$CGP_cr_rf_cv
+                comparison <- OUTPUT_DATA$CGP_cr_comparison
+
+                shiny::tagList(
+
+                  shiny::tags$h5(
+                    "11.1. Fold summary"
+                  ),
+
+                  shiny::tags$pre(
+                    paste(
+                      capture.output(
+                        print(
+                          rf$fold_summary,
+                          row.names = FALSE
+                        )
+                      ),
+                      collapse = "\n"
+                    )
+                  ),
+
+                  shiny::tags$h5(
+                    "11.2. Observed vs predicted CIF"
+                  ),
+
+                  shiny::tags$pre(
+                    paste(
+                      capture.output(
+                        print(
+                          rf$calibration,
+                          row.names = FALSE,
+                          digits = 4
+                        )
+                      ),
+                      collapse = "\n"
+                    )
+                  ),
+
+                  shiny::tags$h5(
+                    "11.3. Time-dependent AUC"
+                  ),
+
+                  shiny::tags$pre({
+
+                    if (inherits(comparison, "error")) {
+
+                      conditionMessage(comparison)
+
+                    } else {
+
+                      paste(
+                        capture.output(
+                          print(
+                            comparison$auc,
+                            row.names = FALSE,
+                            digits = 4
+                          )
+                        ),
+                        collapse = "\n"
+                      )
+                    }
+                  }),
+
+                  shiny::tags$h5(
+                    "11.4. Brier score and IPA"
+                  ),
+
+                  shiny::tags$pre({
+
+                    if (inherits(comparison, "error")) {
+
+                      conditionMessage(comparison)
+
+                    } else {
+
+                      paste(
+                        capture.output(
+                          print(
+                            comparison$brier,
+                            row.names = FALSE,
+                            digits = 4
+                          )
+                        ),
+                        collapse = "\n"
+                      )
+                    }
+                  }),
+
+                  shiny::tags$h5(
+                    "11.5. AUC contrasts"
+                  ),
+
+                  shiny::tags$pre({
+
+                    if (inherits(comparison, "error")) {
+
+                      conditionMessage(comparison)
+
+                    } else {
+
+                      paste(
+                        capture.output(
+                          print(
+                            comparison$auc_contrasts,
+                            digits = 4
+                          )
+                        ),
+                        collapse = "\n"
+                      )
+                    }
+                  }),
+
+                  shiny::tags$h5(
+                    "11.6. Model comparison: ROC"
+                  ),
+
+                  shiny::plotOutput(
+                    "figure_CGP_cr_comparison_ROC",
+                    height = "450px"
+                  ),
+
+                  shiny::tags$h5(
+                    "11.7. Model comparison: calibration"
+                  ),
+
+                  shiny::plotOutput(
+                    "figure_CGP_cr_comparison_calibration",
+                    height = "450px"
+                  )
+                )
+              },
 
               size = "l",
               easyClose = TRUE,
@@ -3890,6 +4117,65 @@ output$figure_CGP_fg_ROC <-
 
     graphics::title(
       main = "12-month time-dependent ROC"
+    )
+
+  }, res = 110)
+
+# Comparison ROC
+
+output$figure_CGP_cr_comparison_ROC <-
+  shiny::renderPlot({
+
+    z <- OUTPUT_DATA$CGP_cr_comparison
+
+    shiny::req(z)
+
+    shiny::validate(
+      shiny::need(
+        !inherits(z, "error"),
+        "Model comparison unavailable."
+      )
+    )
+
+    riskRegression::plotROC(
+      x = z$score,
+      models = c(
+        "Fine-Gray",
+        "CR-RandomForest"
+      ),
+      times = 365.25
+    )
+
+  }, res = 110)
+
+
+# Comparison calibration
+
+output$figure_CGP_cr_comparison_calibration <-
+  shiny::renderPlot({
+
+    z <- OUTPUT_DATA$CGP_cr_comparison
+
+    shiny::req(z)
+
+    shiny::validate(
+      shiny::need(
+        !inherits(z, "error"),
+        "Model comparison unavailable."
+      )
+    )
+
+    riskRegression::plotCalibration(
+      x = z$score,
+      models = c(
+        "Fine-Gray",
+        "CR-RandomForest"
+      ),
+      times = 365.25,
+      method = "nne",
+      cens.method = "local",
+      xlab = "Predicted probability",
+      ylab = "Observed CIF"
     )
 
   }, res = 110)

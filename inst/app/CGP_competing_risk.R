@@ -2112,3 +2112,647 @@ calculate_fg_ibs <- function(
   )
 }
 
+
+# ============================================================
+# 13. Competing risks random forest
+# ============================================================
+
+fit_cr_rf_model <- function(
+    data,
+    predictors,
+    ntree = 500L,
+    nodesize = 30L,
+    nsplit = 10L,
+    seed = 12345L
+) {
+
+  if (!requireNamespace(
+    "randomForestSRC",
+    quietly = TRUE
+  )) {
+    stop("Package randomForestSRC is not installed.")
+  }
+
+  d <- data %>%
+    dplyr::select(
+      cr_time,
+      cr_status,
+      dplyr::all_of(predictors)
+    ) %>%
+    as.data.frame()
+
+  if (anyNA(d)) {
+    stop("Missing values in random forest data.")
+  }
+
+  # Convert categorical variables
+  for (v in predictors) {
+
+    if (is.character(d[[v]]) ||
+        is.logical(d[[v]])) {
+
+      d[[v]] <- factor(d[[v]])
+    }
+  }
+
+  d <- droplevels(d)
+
+  # Remove constant predictors
+  predictors_used <- predictors[
+    vapply(
+      predictors,
+      function(v) {
+        length(unique(d[[v]])) > 1L
+      },
+      logical(1)
+    )
+  ]
+
+  if (length(predictors_used) == 0L) {
+    stop("No usable predictors.")
+  }
+
+  if (!all(
+    c(1L, 2L) %in% d$cr_status
+  )) {
+    stop("Missing competing event types.")
+  }
+
+  # Retain only the required columns
+  d <- d[
+    ,
+    c(
+      "cr_time",
+      "cr_status",
+      predictors_used
+    ),
+    drop = FALSE
+  ]
+
+  formula_rf <- stats::reformulate(
+    termlabels = predictors_used,
+    response = "Surv(cr_time, cr_status)"
+  )
+
+  # Competing risks forest
+  fit <- randomForestSRC::rfsrc(
+
+    formula = formula_rf,
+    data = d,
+
+    ntree = ntree,
+
+    mtry = max(
+      1L,
+      floor(sqrt(length(predictors_used)))
+    ),
+
+    nodesize = nodesize,
+
+    nsplit = nsplit,
+
+    splitrule = "logrankCR",
+
+    # Target event 1: recommended therapy
+    cause = 1,
+
+    importance = FALSE,
+
+    forest = TRUE,
+
+    # Limit the number of output time points
+    ntime = 150L,
+
+    na.action = "na.omit",
+
+    seed = -abs(as.integer(seed))
+  )
+
+  if (is.null(fit$cif)) {
+    stop(
+      "Random forest did not produce ",
+      "competing risk predictions."
+    )
+  }
+
+  factor_levels <- lapply(
+    d[, predictors_used, drop = FALSE],
+    function(x) {
+      if (is.factor(x)) {
+        levels(x)
+      } else {
+        NULL
+      }
+    }
+  )
+
+  return(
+    list(
+      model = fit,
+      formula = formula_rf,
+      predictors = predictors_used,
+      removed_predictors = setdiff(
+        predictors,
+        predictors_used
+      ),
+      factor_levels = factor_levels,
+      ntree = ntree,
+      nodesize = nodesize,
+      nsplit = nsplit
+    )
+  )
+}
+
+
+# ============================================================
+# 14. Predict cumulative incidence from random forest
+# ============================================================
+
+predict_cr_rf <- function(
+    rf_result,
+    newdata,
+    times,
+    batch_size = 2000L
+) {
+
+  d <- as.data.frame(
+    newdata[
+      ,
+      rf_result$predictors,
+      drop = FALSE
+    ]
+  )
+
+  # Align factor levels
+  for (v in rf_result$predictors) {
+
+    lev <- rf_result$factor_levels[[v]]
+
+    if (!is.null(lev)) {
+
+      unseen <- setdiff(
+        unique(as.character(d[[v]])),
+        lev
+      )
+
+      if (length(unseen) > 0L) {
+        stop(
+          "Unseen levels in ",
+          v,
+          ": ",
+          paste(unseen, collapse = ", ")
+        )
+      }
+
+      d[[v]] <- factor(
+        as.character(d[[v]]),
+        levels = lev
+      )
+    }
+  }
+
+  out <- matrix(
+    NA_real_,
+    nrow = nrow(d),
+    ncol = length(times)
+  )
+
+  batches <- split(
+    seq_len(nrow(d)),
+    ceiling(
+      seq_len(nrow(d)) / batch_size
+    )
+  )
+
+  for (idx in batches) {
+
+    pred <- predict(
+      rf_result$model,
+      newdata = d[idx, , drop = FALSE]
+    )
+
+    cif <- pred$cif
+
+    if (
+      is.null(cif) ||
+      length(dim(cif)) != 3L ||
+      dim(cif)[3] < 2L
+    ) {
+      stop("Invalid competing risk CIF array.")
+    }
+
+    event_times <- pred$time.interest
+
+    # Evaluate CIF as a step function
+    time_idx <- findInterval(
+      times,
+      event_times
+    )
+
+    for (j in seq_along(times)) {
+
+      if (time_idx[j] == 0L) {
+
+        out[idx, j] <- 0
+
+      } else {
+
+        # Event 1 = recommended therapy
+        out[idx, j] <- cif[
+          ,
+          time_idx[j],
+          1L
+        ]
+      }
+    }
+
+    rm(pred, cif)
+  }
+
+  if (
+    any(!is.finite(out)) ||
+    any(out < -1e-8 | out > 1 + 1e-8)
+  ) {
+    stop("Invalid random forest CIF predictions.")
+  }
+
+  out <- pmin(pmax(out, 0), 1)
+
+  colnames(out) <- paste0(
+    "Risk_",
+    round(times / 365.25 * 12),
+    "m"
+  )
+
+  return(out)
+}
+
+
+# ============================================================
+# 15. Cross-validation for competing risks random forest
+# ============================================================
+
+cross_validate_cr_rf <- function(
+    data,
+    fg_cv,
+    predictors,
+    ntree = 500L,
+    nodesize = 30L,
+    nsplit = 10L,
+    seed = 12345L,
+    progress = NULL
+) {
+
+  # Reuse Fine-Gray validation cohort and folds
+  fold_data <- fg_cv$predictions %>%
+    dplyr::select(
+      ID,
+      Fold,
+      cr_time,
+      cr_status
+    )
+
+  predictor_data <- data %>%
+    dplyr::select(
+      ID,
+      dplyr::all_of(predictors)
+    )
+
+  if (
+    anyDuplicated(fold_data$ID) > 0L ||
+    anyDuplicated(predictor_data$ID) > 0L
+  ) {
+    stop("Duplicated patient IDs.")
+  }
+
+  if (!all(
+    fold_data$ID %in% predictor_data$ID
+  )) {
+    stop("Patient IDs do not match.")
+  }
+
+  d <- fold_data %>%
+    dplyr::left_join(
+      predictor_data,
+      by = "ID"
+    ) %>%
+    as.data.frame()
+
+  if (anyNA(d)) {
+    stop("Missing values in RF validation cohort.")
+  }
+
+  times <- fg_cv$times
+
+  folds <- sort(unique(d$Fold))
+
+  oof_risk <- matrix(
+    NA_real_,
+    nrow = nrow(d),
+    ncol = length(times)
+  )
+
+  colnames(oof_risk) <- paste0(
+    "Risk_",
+    round(times / 365.25 * 12),
+    "m"
+  )
+
+  fold_summary <- vector(
+    "list",
+    length(folds)
+  )
+
+  fold_removed <- vector(
+    "list",
+    length(folds)
+  )
+
+  # Cross-validation
+  for (i in seq_along(folds)) {
+
+    k <- folds[i]
+
+    if (is.function(progress)) {
+      progress(i, length(folds))
+    }
+
+    train_idx <- which(d$Fold != k)
+    test_idx <- which(d$Fold == k)
+
+    train <- d[
+      train_idx,
+      ,
+      drop = FALSE
+    ]
+
+    test <- d[
+      test_idx,
+      ,
+      drop = FALSE
+    ]
+
+    # Training
+    fit_k <- tryCatch(
+
+      fit_cr_rf_model(
+        data = train,
+        predictors = predictors,
+        ntree = ntree,
+        nodesize = nodesize,
+        nsplit = nsplit,
+        seed = seed + k
+      ),
+
+      error = function(e) {
+        stop(
+          "RF fold ", k,
+          ": Training failed.\n",
+          conditionMessage(e),
+          call. = FALSE
+        )
+      }
+    )
+
+    # Validation prediction
+    pred_k <- tryCatch(
+
+      predict_cr_rf(
+        rf_result = fit_k,
+        newdata = test,
+        times = times
+      ),
+
+      error = function(e) {
+        stop(
+          "RF fold ", k,
+          ": Prediction failed.\n",
+          conditionMessage(e),
+          call. = FALSE
+        )
+      }
+    )
+
+    oof_risk[test_idx, ] <- pred_k
+
+    fold_summary[[i]] <- data.frame(
+      Fold = k,
+      N_train = nrow(train),
+      N_test = nrow(test),
+      Train_treatment =
+        sum(train$cr_status == 1L),
+      Test_treatment =
+        sum(test$cr_status == 1L),
+      Predictors =
+        length(fit_k$predictors),
+      Trees = ntree,
+      Node_size = nodesize
+    )
+
+    fold_removed[[i]] <- data.frame(
+      Fold = rep(
+        k,
+        length(fit_k$removed_predictors)
+      ),
+      Variable = fit_k$removed_predictors
+    )
+
+    # Reduce memory consumption
+    rm(fit_k, pred_k, train, test)
+
+    gc(verbose = FALSE)
+  }
+
+  if (anyNA(oof_risk)) {
+    stop("Incomplete RF out-of-fold predictions.")
+  }
+
+  # Check monotonicity of predicted CIF
+  monotonic <- apply(
+    oof_risk,
+    1,
+    function(x) {
+      all(diff(x) >= -1e-8)
+    }
+  )
+
+  if (!all(monotonic)) {
+    stop("Non-monotonic predicted CIF detected.")
+  }
+
+  prediction_data <- cbind(
+    d[, c(
+      "ID",
+      "cr_time",
+      "cr_status",
+      "Fold"
+    )],
+    as.data.frame(oof_risk)
+  )
+
+  observed <- fg_cv$calibration$Observed[
+    match(
+      round(times / 365.25 * 12),
+      fg_cv$calibration$Months
+    )
+  ]
+
+  calibration_summary <- data.frame(
+    Months = round(times / 365.25 * 12),
+    Observed = observed,
+    Predicted = colMeans(oof_risk),
+    Difference = colMeans(oof_risk) - observed
+  )
+
+  return(
+    list(
+      predictions = prediction_data,
+      calibration = calibration_summary,
+      fold_summary = dplyr::bind_rows(
+        fold_summary
+      ),
+      fold_removed = dplyr::bind_rows(
+        fold_removed
+      ),
+      times = times,
+      ntree = ntree,
+      nodesize = nodesize,
+      nsplit = nsplit,
+      v = length(folds),
+      seed = seed
+    )
+  )
+}
+
+
+# ============================================================
+# 16. Compare Fine-Gray and competing risks random forest
+# ============================================================
+
+compare_cr_models <- function(
+    fg_cv,
+    rf_cv,
+    months = c(3, 6, 12, 24)
+) {
+
+  fg <- subset_fg_cv(
+    fg_cv,
+    months = months
+  )
+
+  rf <- subset_fg_cv(
+    rf_cv,
+    months = months
+  )
+
+  d <- as.data.frame(fg$predictions)
+
+  idx <- match(
+    d$ID,
+    rf$predictions$ID
+  )
+
+  if (anyNA(idx)) {
+    stop("Patient IDs do not match.")
+  }
+
+  rf_data <- rf$predictions[
+    idx,
+    ,
+    drop = FALSE
+  ]
+
+  if (
+    !all(d$Fold == rf_data$Fold) ||
+    !all(d$cr_time == rf_data$cr_time) ||
+    !all(d$cr_status == rf_data$cr_status)
+  ) {
+    stop(
+      "Fine-Gray and RF validation data differ."
+    )
+  }
+
+  risk_columns <- paste0(
+    "Risk_", months, "m"
+  )
+
+  risk_fg <- as.matrix(
+    d[, risk_columns, drop = FALSE]
+  )
+
+  risk_rf <- as.matrix(
+    rf_data[, risk_columns, drop = FALSE]
+  )
+
+  score <- riskRegression::Score(
+
+    object = list(
+      "Fine-Gray" = risk_fg,
+      "CR-RandomForest" = risk_rf
+    ),
+
+    formula = Hist(
+      cr_time,
+      cr_status
+    ) ~ 1,
+
+    data = d,
+
+    cause = 1,
+
+    times = fg$times,
+
+    metrics = c(
+      "AUC",
+      "Brier"
+    ),
+
+    summary = "ipa",
+
+    plots = c(
+      "ROC",
+      "Calibration"
+    ),
+
+    cens.method = "ipcw",
+
+    cens.model = "km",
+
+    null.model = TRUE,
+
+    conf.int = 0.95,
+
+    contrasts = TRUE,
+
+    split.method = "none",
+
+    progress.bar = 0
+  )
+
+  auc <- as.data.frame(
+    score$AUC$score
+  )
+
+  brier <- as.data.frame(
+    score$Brier$score
+  )
+
+  auc$Months <- round(
+    auc$times / 365.25 * 12
+  )
+
+  brier$Months <- round(
+    brier$times / 365.25 * 12
+  )
+
+  return(
+    list(
+      score = score,
+      auc = auc,
+      brier = brier,
+      auc_contrasts = score$AUC$contrasts,
+      brier_contrasts = score$Brier$contrasts
+    )
+  )
+}
+
