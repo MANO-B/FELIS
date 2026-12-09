@@ -1520,3 +1520,210 @@ cross_validate_fg <- function(
     )
   )
 }
+
+
+# ============================================================
+# 9. Evaluate cross-validated Fine-Gray predictions
+# ============================================================
+
+evaluate_fg_cv <- function(
+    cv_result,
+    conf.level = 0.95
+) {
+
+  d <- as.data.frame(
+    cv_result$predictions
+  )
+
+  times <- cv_result$times
+
+  risk_columns <- paste0(
+    "Risk_",
+    round(times / 365.25 * 12),
+    "m"
+  )
+
+  # ----------------------------------------------------------
+  # Check input
+  # ----------------------------------------------------------
+
+  required_columns <- c(
+    "ID",
+    "cr_time",
+    "cr_status",
+    risk_columns
+  )
+
+  missing_columns <- setdiff(
+    required_columns,
+    names(d)
+  )
+
+  if (length(missing_columns) > 0L) {
+    stop(
+      "Missing columns: ",
+      paste(missing_columns, collapse = ", ")
+    )
+  }
+
+  if (anyDuplicated(d$ID) > 0L) {
+    stop("Duplicated patient IDs.")
+  }
+
+  # Prediction matrix
+  risk_matrix <- as.matrix(
+    d[, risk_columns, drop = FALSE]
+  )
+
+  storage.mode(risk_matrix) <- "double"
+
+  if (
+    any(!is.finite(risk_matrix)) ||
+    any(risk_matrix < 0 | risk_matrix > 1)
+  ) {
+    stop("Invalid predicted probabilities.")
+  }
+
+  if (any(times > max(d$cr_time))) {
+    stop(
+      "Prediction horizon exceeds observed follow-up."
+    )
+  }
+
+  # ----------------------------------------------------------
+  # Time-dependent AUC and Brier score
+  # ----------------------------------------------------------
+
+  score <- riskRegression::Score(
+
+    object = list(
+      "Fine-Gray" = risk_matrix
+    ),
+
+    formula = Hist(
+      cr_time,
+      cr_status
+    ) ~ 1,
+
+    data = d,
+
+    cause = 1,
+
+    times = times,
+
+    metrics = c(
+      "AUC",
+      "Brier"
+    ),
+
+    summary = "ipa",
+
+    plots = c(
+      "ROC",
+      "Calibration"
+    ),
+
+    cens.method = "ipcw",
+
+    cens.model = "km",
+
+    null.model = TRUE,
+
+    conf.int = conf.level,
+
+    contrasts = FALSE,
+
+    split.method = "none",
+
+    progress.bar = 0
+  )
+
+  # ----------------------------------------------------------
+  # Extract performance tables
+  # ----------------------------------------------------------
+
+  auc_table <- as.data.frame(
+    score$AUC$score
+  )
+
+  brier_table <- as.data.frame(
+    score$Brier$score
+  )
+
+  auc_table$Months <- round(
+    auc_table$times / 365.25 * 12
+  )
+
+  brier_table$Months <- round(
+    brier_table$times / 365.25 * 12
+  )
+
+  # ----------------------------------------------------------
+  # Calibration-in-the-large
+  # ----------------------------------------------------------
+
+  calibration_table <- cv_result$calibration
+
+  calibration_table$OE_ratio <- with(
+    calibration_table,
+    ifelse(
+      Predicted > 0,
+      Observed / Predicted,
+      NA_real_
+    )
+  )
+
+  # ----------------------------------------------------------
+  # Follow-up information at each horizon
+  # ----------------------------------------------------------
+
+  followup_table <- do.call(
+
+    rbind,
+
+    lapply(times, function(t) {
+
+      data.frame(
+
+        Months = round(
+          t / 365.25 * 12
+        ),
+
+        Treatment = sum(
+          d$cr_status == 1L &
+            d$cr_time <= t
+        ),
+
+        Death = sum(
+          d$cr_status == 2L &
+            d$cr_time <= t
+        ),
+
+        Censored_before = sum(
+          d$cr_status == 0L &
+            d$cr_time < t
+        ),
+
+        Event_free_observed = sum(
+          d$cr_time > t |
+            (
+              d$cr_status == 0L &
+                d$cr_time == t
+            )
+        )
+      )
+    })
+  )
+
+  return(
+    list(
+      score = score,
+      auc = auc_table,
+      brier = brier_table,
+      calibration = calibration_table,
+      followup = followup_table,
+      times = times
+    )
+  )
+}
+

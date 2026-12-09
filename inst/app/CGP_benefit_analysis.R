@@ -463,6 +463,52 @@ CGP_benefit_analysis_logic <- function() {
           }
         }
 
+
+        # ============================================================
+        # Fine-Gray regression: Performance evaluation
+        # ============================================================
+
+        OUTPUT_DATA$CGP_fg_performance <- NULL
+        OUTPUT_DATA$CGP_fg_performance_error <- NULL
+
+        if (!is.null(OUTPUT_DATA$CGP_fg_cv)) {
+
+          fg_performance <- tryCatch(
+
+            shiny::withProgress(
+
+              message = "Fine-Gray performance evaluation",
+
+              detail = paste(
+                "Time-dependent AUC, Brier score",
+                "and calibration"
+              ),
+
+              value = 0.5,
+
+              {
+                evaluate_fg_cv(
+                  OUTPUT_DATA$CGP_fg_cv
+                )
+              }
+            ),
+
+            error = function(e) e
+          )
+
+          if (inherits(fg_performance, "error")) {
+
+            OUTPUT_DATA$CGP_fg_performance_error <-
+              conditionMessage(fg_performance)
+
+          } else {
+
+            OUTPUT_DATA$CGP_fg_performance <-
+              fg_performance
+          }
+        }
+
+
         # ============================================================
         # Fine-Gray regression: Shiny diagnostic modal
         # ============================================================
@@ -753,6 +799,145 @@ CGP_benefit_analysis_logic <- function() {
                         collapse = "\n"
                       )
                     }
+                  )
+                )
+              },
+
+
+              shiny::tags$h4(
+                "9. Fine-Gray predictive performance"
+              ),
+
+              if (!is.null(
+                OUTPUT_DATA$CGP_fg_performance_error
+              )) {
+
+                shiny::tags$pre(
+                  OUTPUT_DATA$CGP_fg_performance_error,
+                  style = "color: red;"
+                )
+
+              } else if (is.null(
+                OUTPUT_DATA$CGP_fg_performance
+              )) {
+
+                shiny::tags$p(
+                  "Performance evaluation not available."
+                )
+
+              } else {
+
+                perf <- OUTPUT_DATA$CGP_fg_performance
+
+                shiny::tagList(
+
+                  # --------------------------------------------------------
+                  # AUC
+                  # --------------------------------------------------------
+
+                  shiny::tags$h5(
+                    "9.1. Time-dependent AUC"
+                  ),
+
+                  shiny::tags$pre(
+                    paste(
+                      capture.output(
+                        print(
+                          perf$auc,
+                          row.names = FALSE,
+                          digits = 4
+                        )
+                      ),
+                      collapse = "\n"
+                    )
+                  ),
+
+                  # --------------------------------------------------------
+                  # Brier score
+                  # --------------------------------------------------------
+
+                  shiny::tags$h5(
+                    "9.2. Brier score and IPA"
+                  ),
+
+                  shiny::tags$pre(
+                    paste(
+                      capture.output(
+                        print(
+                          perf$brier,
+                          row.names = FALSE,
+                          digits = 4
+                        )
+                      ),
+                      collapse = "\n"
+                    )
+                  ),
+
+                  # --------------------------------------------------------
+                  # Calibration-in-the-large
+                  # --------------------------------------------------------
+
+                  shiny::tags$h5(
+                    "9.3. Calibration-in-the-large"
+                  ),
+
+                  shiny::tags$pre(
+                    paste(
+                      capture.output(
+                        print(
+                          perf$calibration,
+                          row.names = FALSE,
+                          digits = 4
+                        )
+                      ),
+                      collapse = "\n"
+                    )
+                  ),
+
+                  # --------------------------------------------------------
+                  # Follow-up
+                  # --------------------------------------------------------
+
+                  shiny::tags$h5(
+                    "9.4. Follow-up by prediction horizon"
+                  ),
+
+                  shiny::tags$pre(
+                    paste(
+                      capture.output(
+                        print(
+                          perf$followup,
+                          row.names = FALSE
+                        )
+                      ),
+                      collapse = "\n"
+                    )
+                  ),
+
+                  # --------------------------------------------------------
+                  # Calibration plot
+                  # --------------------------------------------------------
+
+                  shiny::tags$h5(
+                    "9.5. Calibration plot at 12 months"
+                  ),
+
+                  shiny::plotOutput(
+                    "figure_CGP_fg_calibration",
+                    height = "450px"
+                  ),
+
+                  # --------------------------------------------------------
+                  # ROC
+                  # --------------------------------------------------------
+
+                  shiny::tags$h5(
+                    "9.6. Time-dependent ROC at 12 months"
+                  ),
+
+                  shiny::plotOutput(
+                    "figure_CGP_fg_ROC",
+                    height = "450px"
                   )
                 )
               },
@@ -3534,6 +3719,70 @@ output$figure_CGP_fg_nomogram <- shiny::renderPlot({
   plot_fg_nomogram(nom)
 
 }, res = 110)
+
+
+# ============================================================
+# Fine-Gray calibration plot
+# ============================================================
+
+output$figure_CGP_fg_calibration <-
+  shiny::renderPlot({
+
+    perf <- OUTPUT_DATA$CGP_fg_performance
+
+    shiny::req(perf)
+
+    riskRegression::plotCalibration(
+
+      x = perf$score,
+
+      models = "Fine-Gray",
+
+      times = 365.25,
+
+      method = "nne",
+
+      cens.method = "local",
+
+      xlab = "Predicted 12-month probability",
+
+      ylab = "Observed 12-month CIF",
+
+      legend = FALSE
+    )
+
+    graphics::title(
+      main = "Fine-Gray: 5-fold cross-validation"
+    )
+
+  }, res = 110)
+
+
+# ============================================================
+# Fine-Gray time-dependent ROC
+# ============================================================
+
+output$figure_CGP_fg_ROC <-
+  shiny::renderPlot({
+
+    perf <- OUTPUT_DATA$CGP_fg_performance
+
+    shiny::req(perf)
+
+    riskRegression::plotROC(
+
+      x = perf$score,
+
+      models = "Fine-Gray",
+
+      times = 365.25
+    )
+
+    graphics::title(
+      main = "12-month time-dependent ROC"
+    )
+
+  }, res = 110)
 
 
 # データを切り替える reactive
