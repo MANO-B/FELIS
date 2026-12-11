@@ -3354,7 +3354,7 @@ calculate_cr_health_economics <- function(
     test_cost = 3730,
     treatment_cost = 21300,
     survival_gain_months = 2,
-    wtp = 200000,
+    wtp = 50000,
     annual_tests = 25000
 ) {
 
@@ -3912,7 +3912,7 @@ simulate_cr_psa <- function(
     survival_gain_mean = 2,
     survival_gain_sd = 0.37,
     annual_tests = 25000,
-    wtp = 200000,
+    wtp = 50000,
     seed = 12346L
 ) {
 

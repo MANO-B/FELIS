@@ -6,6 +6,7 @@ CGP_benefit_analysis_logic <- function() {
   with(analysis_env, {
     withProgress(message = sample(nietzsche)[1], {
       Data_case_target = Data_case()
+      N_CGP_input <- nrow(Data_case_target)
       if(input$gene_group_analysis %in% c("Only cases with mutations in the gene set are analyzed", "Only cases without mutations in the gene set are analyzed")){
         Data_case_target = Data_case_target %>%
           dplyr::filter(C.CAT調査結果.基本項目.ハッシュID %in%
@@ -85,8 +86,9 @@ CGP_benefit_analysis_logic <- function() {
       if(nrow(Data_case_target)>0){
         Data_case_target = Data_case_target %>%
           dplyr::distinct(.keep_all = TRUE, C.CAT調査結果.基本項目.ハッシュID)
+        N_CGP_before_sampling <- nrow(Data_case_target)
         max_samples = isolate(input$nomogram_max_samples)
-        max_samples = ifelse(is.null(max_samples), 10000, max_samples)
+        max_samples = ifelse(is.null(max_samples), 200000, max_samples)
         if (nrow(Data_case_target) > max_samples){
           sample_indices = sample(nrow(Data_case_target),max_samples)
           Data_case_target = Data_case_target[sample_indices, ]
@@ -94,6 +96,7 @@ CGP_benefit_analysis_logic <- function() {
           Data_case_target = Data_case_target
         }
 
+        N_CGP_after_sampling <- nrow(Data_case_target)
         Data_MAF = Data_report() %>%
           dplyr::filter(
             !str_detect(Hugo_Symbol, ",") &
@@ -326,6 +329,57 @@ CGP_benefit_analysis_logic <- function() {
             Data_outcome3,
             by = "ID"
           )
+        OUTPUT_DATA$CGP_fg_histology_events <-
+          Data_fg %>%
+          dplyr::filter(cr_valid %in% TRUE) %>%
+          dplyr::group_by(Histology) %>%
+          dplyr::summarise(
+
+            N = dplyr::n(),
+
+            Treatment = sum(cr_status == 1L),
+
+            Death = sum(cr_status == 2L),
+
+            Censored = sum(cr_status == 0L),
+
+            Treatment_pct = round(
+              100 * Treatment / N,
+              2
+            ),
+
+            .groups = "drop"
+
+          ) %>%
+          dplyr::arrange(dplyr::desc(N))
+
+        OUTPUT_DATA$CGP_fg_flow <- data.frame(
+
+          Stage = c(
+            "Initial input",
+            "Eligible before sampling",
+            "After sampling",
+            "Valid competing risk data",
+            "After predictor preprocessing",
+            "Valid model observations",
+            "Complete model observations"
+          ),
+
+          N = c(
+            N_CGP_input,
+            N_CGP_before_sampling,
+            N_CGP_after_sampling,
+            sum(Data_outcome3$cr_valid %in% TRUE),
+            nrow(Data_fg),
+            sum(Data_fg$cr_valid %in% TRUE),
+            sum(
+              Data_fg$cr_valid %in% TRUE &
+                complete.cases(
+                  Data_fg[, fg_predictors, drop = FALSE]
+                )
+            )
+          )
+        )
 
         # ============================================================
         # Fine-Gray regression: model fitting
@@ -796,7 +850,7 @@ CGP_benefit_analysis_logic <- function() {
                 test_cost = 3730,
                 treatment_cost = 21300,
                 survival_gain_months = 2,
-                wtp = 200000,
+                wtp = 50000,
                 annual_tests = 25000
               )
 
@@ -807,7 +861,7 @@ CGP_benefit_analysis_logic <- function() {
                 test_cost = 3730,
                 treatment_cost = 21300,
                 survival_gain_months = 2,
-                wtp = 200000,
+                wtp = 50000,
                 annual_tests = 25000
               )
 
@@ -927,7 +981,7 @@ CGP_benefit_analysis_logic <- function() {
 
                   annual_tests = 25000,
 
-                  wtp = 200000,
+                  wtp = 50000,
 
                   seed = 12346L
                 )
@@ -1037,6 +1091,21 @@ CGP_benefit_analysis_logic <- function() {
                 shiny::tags$br(),
 
                 shiny::tags$h4("1. Sample summary"),
+                shiny::tags$h5("Patient selection"),
+
+                shiny::tags$pre(
+                  paste(
+                    capture.output(
+                      print(
+                        OUTPUT_DATA$CGP_fg_flow,
+                        row.names = FALSE
+                      )
+                    ),
+                    collapse = "\n"
+                  )
+                ),
+
+                shiny::tags$h5("Model population"),
                 shiny::tags$pre(
                 paste(
                   capture.output(
@@ -1059,6 +1128,23 @@ CGP_benefit_analysis_logic <- function() {
               ),
 
               shiny::tags$h4("3. Regression results"),
+              shiny::tags$h5("Treatment events by histology"),
+
+              shiny::tags$pre(
+                paste(
+                  capture.output(
+                    print(
+                      as.data.frame(
+                        OUTPUT_DATA$CGP_fg_histology_events
+                      ),
+                      row.names = FALSE
+                    )
+                  ),
+                  collapse = "\n"
+                )
+              ),
+
+              shiny::tags$h5("Subdistribution hazard ratios"),
 
               shiny::tags$div(
                 style = paste(
@@ -1862,7 +1948,7 @@ CGP_benefit_analysis_logic <- function() {
                       "CGP cost = USD 3,730;",
                       "incremental drug cost = USD 21,300;",
                       "survival gain = 2 months;",
-                      "WTP = USD 200,000 per LY."
+                      "WTP = USD 50,000 per LY."
                     )
                   ),
 
@@ -2052,9 +2138,9 @@ CGP_benefit_analysis_logic <- function() {
 
                       dplyr::filter(
                         WTP %in% c(
+                          30000,
+                          50000,
                           100000,
-                          200000,
-                          300000,
                           500000,
                           1000000
                         )
@@ -5334,7 +5420,7 @@ output$figure_CGP_cr_health_tradeoff <-
 
       ggplot2::geom_abline(
         intercept = 0,
-        slope = 200000 / 1e6,
+        slope = 50000 / 1e6,
         linetype = 2,
         color = "gray50"
       ) +
