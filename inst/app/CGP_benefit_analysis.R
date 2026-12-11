@@ -375,7 +375,10 @@ CGP_benefit_analysis_logic <- function() {
             sum(
               Data_fg$cr_valid %in% TRUE &
                 complete.cases(
-                  Data_fg[, fg_predictors, drop = FALSE]
+                  dplyr::select(
+                    Data_fg,
+                    dplyr::all_of(fg_predictors)
+                  )
                 )
             )
           )
