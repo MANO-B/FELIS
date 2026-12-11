@@ -1523,6 +1523,20 @@ CGP_benefit_analysis_logic <- function() {
                   collapse = "\n"
                 )
               ),
+              shiny::tags$h5(
+                "1.1. Data quality and histology classification"
+              ),
+
+              shiny::uiOutput(
+                "CGP_cr_data_quality"
+              ),
+
+              shiny::downloadButton(
+
+                "download_CGP_cr_supplementary_tables",
+
+                "Download supplementary tables (CSV ZIP)"
+              ),
 
               shiny::tags$h4("2. Model formula"),
 
@@ -7414,6 +7428,164 @@ output$download_CGP_fg_histology_points <-
         height = 210,
 
         units = "mm"
+      )
+    }
+  )
+
+
+# ============================================================
+# Download aggregated supplementary tables
+# ============================================================
+
+output$download_CGP_cr_supplementary_tables <-
+  shiny::downloadHandler(
+
+    filename = function() {
+
+      paste0(
+
+        "CGP_supplementary_tables_",
+
+        Sys.Date(),
+
+        ".zip"
+      )
+    },
+
+    content = function(file) {
+
+      tables <- list(
+
+        Patient_selection =
+          OUTPUT_DATA$CGP_fg_flow,
+
+        Missing_predictors =
+          OUTPUT_DATA$CGP_missing_predictors,
+
+        Missing_predictors_valid =
+          OUTPUT_DATA$CGP_missing_predictors_valid,
+
+        Predictor_exclusions =
+          OUTPUT_DATA$CGP_predictor_exclusions,
+
+        Predictor_exclusions_valid =
+          OUTPUT_DATA$CGP_predictor_exclusions_valid,
+
+        CR_exclusion_reasons =
+          OUTPUT_DATA$CGP_cr_exclusion_reasons,
+
+        CR_exclusion_by_treatment =
+          OUTPUT_DATA$CGP_cr_exclusion_by_treatment,
+
+        Histology_mapping =
+          OUTPUT_DATA$CGP_histology_mapping,
+
+        Histology_mapping_model =
+          OUTPUT_DATA$CGP_histology_mapping_model,
+
+        OncoTree_LEVEL1 =
+          OUTPUT_DATA$CGP_oncotree_level1,
+
+        OncoTree_LEVEL1_model =
+          OUTPUT_DATA$CGP_oncotree_level1_model,
+
+        Histology_events =
+          OUTPUT_DATA$CGP_fg_histology_events,
+
+        ICER_by_horizon =
+          OUTPUT_DATA$CGP_cr_icer_horizons
+      )
+
+      auc_boot <- OUTPUT_DATA$CGP_cr_auc_boot
+
+      if (
+        !is.null(auc_boot) &&
+        !inherits(auc_boot, "error")
+      ) {
+
+        tables$AUC_bootstrap <-
+          auc_boot$summary
+      }
+
+      nom <- OUTPUT_DATA$CGP_fg_nomogram
+
+      if (
+        !is.null(nom) &&
+        !inherits(nom, "error")
+      ) {
+
+        tables$Histology_nomogram_points <-
+          get_fg_histology_points(
+
+            nom,
+
+            OUTPUT_DATA$CGP_fg_histology_events
+          )
+      }
+
+      tables <- Filter(
+
+        function(x) {
+          is.data.frame(x)
+        },
+
+        tables
+      )
+
+      shiny::req(
+        length(tables) > 0L
+      )
+
+      # Create a unique temporary directory
+
+      tmp <- tempfile(
+        pattern = "CGP_supplementary_"
+      )
+
+      dir.create(tmp)
+
+      on.exit(
+
+        unlink(
+          tmp,
+          recursive = TRUE
+        ),
+
+        add = TRUE
+      )
+
+      csv_files <- paste0(
+        names(tables),
+        ".csv"
+      )
+
+      for (i in seq_along(tables)) {
+
+        utils::write.csv(
+
+          as.data.frame(tables[[i]]),
+
+          file = file.path(
+            tmp,
+            csv_files[i]
+          ),
+
+          row.names = FALSE,
+
+          na = ""
+        )
+      }
+
+      zip::zipr(
+
+        zipfile = file,
+
+        files = file.path(
+          tmp,
+          csv_files
+        ),
+
+        root = tmp
       )
     }
   )
