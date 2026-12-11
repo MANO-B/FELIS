@@ -309,7 +309,20 @@ fit_fg_model <- function(
   }
 
   d <- droplevels(d)
+  # Use bowel cancer as the histology reference
+  # whenever it is available in the analysis cohort.
+  if ("Histology" %in% names(d)) {
 
+    d$Histology <- factor(d$Histology)
+
+    if ("BOWEL" %in% levels(d$Histology)) {
+
+      d$Histology <- stats::relevel(
+        d$Histology,
+        ref = "BOWEL"
+      )
+    }
+  }
 
   # ============================================================
   # Remove constant and collinear predictors
@@ -855,7 +868,8 @@ plot_fg_nomogram <- function(
       0.01, 0.02, 0.05, 0.10,
       0.15, 0.20, 0.30, 0.40,
       0.50, 0.60, 0.80
-    )
+    ),
+    separate_histology = TRUE
 ) {
 
   n_variables <- length(
@@ -957,6 +971,43 @@ plot_fg_nomogram <- function(
 
     y <- y - 1
 
+    # Histology points are displayed separately
+    if (
+      separate_histology &&
+      v == "Histology"
+    ) {
+
+      graphics::text(
+
+        x = -43,
+
+        y = y,
+
+        labels = "Histology",
+
+        adj = 0,
+
+        cex = 0.8
+      )
+
+      graphics::text(
+
+        x = 0,
+
+        y = y,
+
+        labels =
+          "See accompanying histology point table",
+
+        adj = 0,
+
+        cex = 0.8,
+
+        font = 3
+      )
+
+      next
+    }
     tmp <- nom$point_table[
       nom$point_table$Variable == v,
       ,
@@ -4579,4 +4630,1216 @@ validate_fg_compact <- function(
       apply(error, 2, max) < 1e-10
   )
 }
+
+
+# ============================================================
+# Independent IPCW AUC calculation
+# ============================================================
+
+calculate_weighted_auc <- function(
+    risk,
+    case_weights,
+    control_weights
+) {
+
+  stopifnot(
+    length(risk) == length(case_weights),
+    length(risk) == length(control_weights),
+    all(is.finite(risk)),
+    all(is.finite(case_weights)),
+    all(is.finite(control_weights))
+  )
+
+  o <- order(risk)
+
+  r <- risk[o]
+  w1 <- case_weights[o]
+  w0 <- control_weights[o]
+
+  # Aggregate identical prediction scores
+  g <- cumsum(
+    c(TRUE, diff(r) != 0)
+  )
+
+  z <- rowsum(
+    cbind(w1, w0),
+    group = g,
+    reorder = FALSE
+  )
+
+  case_w <- z[, 1]
+  control_w <- z[, 2]
+
+  if (
+    sum(case_w) <= 0 ||
+    sum(control_w) <= 0
+  ) {
+    return(NA_real_)
+  }
+
+  # Controls with strictly lower risk,
+  # plus half the weight of tied controls
+  lower_controls <-
+    cumsum(control_w) -
+    0.5 * control_w
+
+  auc <- sum(
+    case_w * lower_controls
+  ) / (
+    sum(case_w) *
+      sum(control_w)
+  )
+
+  return(auc)
+}
+
+
+# ============================================================
+# Paired bootstrap for competing-risk AUC
+# Fixed out-of-fold predictions; no model refitting
+# ============================================================
+
+bootstrap_cr_auc <- function(
+    fg_cv,
+    rf_cv,
+    months = c(3, 6, 12, 24),
+    n_boot = 1000L,
+    seed = 12347L,
+    progress = NULL
+) {
+
+  d <- as.data.frame(
+    fg_cv$predictions
+  )
+
+  rf <- as.data.frame(
+    rf_cv$predictions
+  )
+
+  stopifnot(
+    anyDuplicated(d$ID) == 0L,
+    anyDuplicated(rf$ID) == 0L,
+    nrow(d) == nrow(rf)
+  )
+
+  idx <- match(d$ID, rf$ID)
+
+  stopifnot(!anyNA(idx))
+
+  rf <- rf[idx, , drop = FALSE]
+
+  stopifnot(
+    all(d$ID == rf$ID),
+    all(d$cr_time == rf$cr_time),
+    all(d$cr_status == rf$cr_status),
+    all(d$Fold == rf$Fold)
+  )
+
+  for (m in months) {
+
+    risk_col <- paste0(
+      "Risk_", m, "m"
+    )
+
+    d[[paste0("FG_", m)]] <-
+      d[[risk_col]]
+
+    d[[paste0("RF_", m)]] <-
+      rf[[risk_col]]
+  }
+
+  # Evaluate both models using the same censoring weights
+  evaluate_sample <- function(z) {
+
+    out <- matrix(
+      NA_real_,
+      nrow = length(months),
+      ncol = 3L
+    )
+
+    colnames(out) <- c(
+      "Fine-Gray",
+      "CR-RandomForest",
+      "Difference"
+    )
+
+    for (j in seq_along(months)) {
+
+      m <- months[j]
+
+      ipcw <- prepare_cr_ipcw(
+        list(
+          data = z,
+          horizon = m * 365.25 / 12
+        )
+      )$data
+
+      auc_fg <- calculate_weighted_auc(
+
+        risk = ipcw[[paste0("FG_", m)]],
+
+        case_weights =
+          ipcw$IPCW_event,
+
+        control_weights =
+          ipcw$IPCW_nonevent
+      )
+
+      auc_rf <- calculate_weighted_auc(
+
+        risk = ipcw[[paste0("RF_", m)]],
+
+        case_weights =
+          ipcw$IPCW_event,
+
+        control_weights =
+          ipcw$IPCW_nonevent
+      )
+
+      out[j, ] <- c(
+        auc_fg,
+        auc_rf,
+        auc_fg - auc_rf
+      )
+    }
+
+    return(out)
+  }
+
+  # Independent point estimates
+  point <- evaluate_sample(d)
+
+  # Patient-level paired bootstrap
+  set.seed(seed)
+
+  n <- nrow(d)
+
+  boot <- array(
+    NA_real_,
+    dim = c(
+      n_boot,
+      length(months),
+      3L
+    )
+  )
+
+  for (b in seq_len(n_boot)) {
+
+    i <- sample.int(
+      n,
+      n,
+      replace = TRUE
+    )
+
+    boot[b, , ] <- evaluate_sample(
+      d[i, , drop = FALSE]
+    )
+
+    if (!is.null(progress)) {
+      progress(b, n_boot)
+    }
+  }
+
+  stopifnot(all(is.finite(boot)))
+
+  # Bootstrap estimates
+  result <- dplyr::bind_rows(
+
+    lapply(seq_along(months), function(j) {
+
+      dplyr::bind_rows(
+
+        lapply(seq_len(3L), function(k) {
+
+          x <- boot[, j, k]
+
+          data.frame(
+
+            Months = months[j],
+
+            Model = colnames(point)[k],
+
+            Estimate = point[j, k],
+
+            Bootstrap_mean = mean(x),
+
+            SE = stats::sd(x),
+
+            Lower = unname(
+              stats::quantile(x, 0.025)
+            ),
+
+            Upper = unname(
+              stats::quantile(x, 0.975)
+            ),
+
+            p_Wald = if (k == 3L &&
+                         stats::sd(x) > 0) {
+
+              2 * stats::pnorm(
+                abs(
+                  point[j, k] /
+                    stats::sd(x)
+                ),
+                lower.tail = FALSE
+              )
+
+            } else {
+              NA_real_
+            }
+          )
+        })
+      )
+    })
+  )
+
+  return(
+    list(
+      summary = result,
+      point = point,
+      bootstrap = boot,
+      n_boot = n_boot,
+      seed = seed,
+      package_version = as.character(
+        utils::packageVersion("riskRegression")
+      )
+    )
+  )
+}
+
+
+# ============================================================
+# Publication figure: tests avoided and missed opportunities
+# ============================================================
+
+plot_cr_tradeoff_publication <- function(
+    tradeoff_summary,
+    models = "FineGray"
+) {
+
+  scenario_levels <- c(
+    "Baseline CIF threshold",
+    "Sensitivity >= 90%",
+    "Sensitivity >= 95%",
+    "Sensitivity >= 99%"
+  )
+
+  scenario_labels <- c(
+    "Baseline CIF",
+    "Sensitivity >= 90%",
+    "Sensitivity >= 95%",
+    "Sensitivity >= 99%"
+  )
+
+  d <- tradeoff_summary %>%
+    dplyr::filter(
+      Model %in% models
+    ) %>%
+    dplyr::select(
+      Model,
+      Scenario,
+      Tests_avoided,
+      Missed_rate
+    ) %>%
+    tidyr::pivot_longer(
+
+      cols = c(
+        Tests_avoided,
+        Missed_rate
+      ),
+
+      names_to = "Metric",
+      values_to = "Proportion"
+
+    ) %>%
+    dplyr::mutate(
+
+      Scenario = factor(
+        Scenario,
+        levels = scenario_levels,
+        labels = scenario_labels
+      ),
+
+      Metric = factor(
+        Metric,
+
+        levels = c(
+          "Tests_avoided",
+          "Missed_rate"
+        ),
+
+        labels = c(
+          "CGP tests avoided",
+          "Missed treatment opportunities"
+        )
+      ),
+
+      Model = factor(
+        Model,
+
+        levels = c(
+          "FineGray",
+          "CR_RF"
+        ),
+
+        labels = c(
+          "Fine-Gray",
+          "Competing risks random forest"
+        )
+      ),
+
+      Label = sprintf(
+        "%.1f%%",
+        100 * Proportion
+      )
+    )
+
+  pd <- ggplot2::position_dodge(
+    width = 0.8
+  )
+
+  p <- ggplot2::ggplot(
+
+    d,
+
+    ggplot2::aes(
+      x = Scenario,
+      y = Proportion,
+      fill = Metric
+    )
+
+  ) +
+
+    ggplot2::geom_col(
+      position = pd,
+      width = 0.72
+    ) +
+
+    ggplot2::geom_text(
+
+      ggplot2::aes(
+        label = Label
+      ),
+
+      position = pd,
+      hjust = -0.12,
+      size = 3.3
+    ) +
+
+    ggplot2::scale_x_discrete(
+      limits = rev(scenario_labels)
+    ) +
+
+    ggplot2::scale_y_continuous(
+
+      labels = scales::percent_format(
+        accuracy = 1
+      ),
+
+      breaks = seq(0, 1, 0.2),
+
+      limits = c(0, 1.08),
+
+      expand = ggplot2::expansion(
+        mult = c(0, 0)
+      )
+    ) +
+
+    ggplot2::scale_fill_manual(
+
+      values = c(
+        "#3979A8",
+        "#C37D48"
+      )
+    ) +
+
+    ggplot2::coord_flip() +
+
+    ggplot2::labs(
+      x = NULL,
+      y = "Proportion",
+      fill = NULL
+    ) +
+
+    ggplot2::theme_classic(
+      base_size = 11
+    ) +
+
+    ggplot2::theme(
+
+      legend.position = "bottom",
+
+      legend.text =
+        ggplot2::element_text(size = 9),
+
+      axis.text =
+        ggplot2::element_text(
+          color = "black"
+        ),
+
+      strip.background =
+        ggplot2::element_blank(),
+
+      plot.margin =
+        ggplot2::margin(8, 18, 8, 8)
+    )
+
+  if (length(unique(d$Model)) > 1L) {
+
+    p <- p +
+
+      ggplot2::facet_wrap(
+        ~ Model,
+        ncol = 1
+      )
+  }
+
+  return(p)
+}
+
+# ============================================================
+# Universal testing ICER by time horizon
+# ============================================================
+
+calculate_universal_cr_icer <- function(
+    data,
+    cohort,
+    months = c(3, 6, 12, 24),
+    test_cost = 3730,
+    treatment_cost = 21300,
+    survival_gain_months = 2,
+    annual_tests = 25000
+) {
+
+  d <- data %>%
+    dplyr::filter(
+      cr_valid %in% TRUE
+    )
+
+  cif <- estimate_treatment_cif(
+
+    data = d,
+
+    times = months * 365.25 / 12
+  )
+
+  est <- cif$timepoints$est
+
+  treatment_row <- grep(
+    " 1$",
+    rownames(est)
+  )
+
+  if (length(treatment_row) != 1L) {
+    stop("Unable to identify treatment CIF.")
+  }
+
+  p <- as.numeric(
+    est[treatment_row, ]
+  )
+
+  ly <- p * survival_gain_months / 12
+
+  cost <- test_cost +
+    p * treatment_cost
+
+  data.frame(
+
+    Cohort = cohort,
+
+    N = nrow(d),
+
+    Months = months,
+
+    Treatment_CIF = p,
+
+    Annual_treatment_cases =
+      p * annual_tests,
+
+    Annual_LY =
+      ly * annual_tests,
+
+    Annual_cost_MUSD =
+      cost * annual_tests / 1e6,
+
+    ICER_USD_per_LY =
+      ifelse(
+        ly > 0,
+        cost / ly,
+        NA_real_
+      )
+  )
+}
+
+
+# ============================================================
+# Supplementary figure: sensitivity target attainment
+# ============================================================
+
+plot_cr_sensitivity_bootstrap <- function(
+    psa
+) {
+
+  d <- psa$target_summary %>%
+
+    dplyr::filter(
+      !is.na(Target)
+    ) %>%
+
+    dplyr::mutate(
+
+      Model = ifelse(
+
+        grepl(
+          "^FineGray:",
+          Strategy
+        ),
+
+        "Fine-Gray",
+        "CR-Random Forest"
+      ),
+
+      Model = factor(
+
+        Model,
+
+        levels = c(
+          "Fine-Gray",
+          "CR-Random Forest"
+        )
+      ),
+
+      Target_label = factor(
+
+        round(Target * 100),
+
+        levels = c(
+          90, 95, 99
+        ),
+
+        labels = c(
+          "Sensitivity >= 90%",
+          "Sensitivity >= 95%",
+          "Sensitivity >= 99%"
+        )
+      ),
+
+      Label = sprintf(
+
+        "%.1f%%",
+
+        100 * Probability_target_met
+      )
+    )
+
+  pd <- ggplot2::position_dodge(
+    width = 0.8
+  )
+
+  ggplot2::ggplot(
+
+    d,
+
+    ggplot2::aes(
+
+      x = Target_label,
+
+      y = Probability_target_met,
+
+      fill = Model
+    )
+
+  ) +
+
+    ggplot2::geom_col(
+
+      position = pd,
+
+      width = 0.72
+    ) +
+
+    ggplot2::geom_text(
+
+      ggplot2::aes(
+        label = Label
+      ),
+
+      position = pd,
+
+      vjust = -0.45,
+
+      size = 3.5
+    ) +
+
+    ggplot2::scale_y_continuous(
+
+      labels = scales::percent_format(
+        accuracy = 1
+      ),
+
+      breaks = seq(0, 1, 0.2),
+
+      limits = c(0, 1.08),
+
+      expand = ggplot2::expansion(
+        mult = c(0, 0)
+      )
+    ) +
+
+    ggplot2::scale_fill_manual(
+
+      values = c(
+
+        "Fine-Gray" = "#3979A8",
+
+        "CR-Random Forest" = "#C37D48"
+      )
+    ) +
+
+    ggplot2::labs(
+
+      x = NULL,
+
+      y = "Probability of meeting sensitivity target",
+
+      fill = NULL
+    ) +
+
+    ggplot2::theme_classic(
+      base_size = 11
+    ) +
+
+    ggplot2::theme(
+
+      legend.position = "bottom",
+
+      axis.text =
+        ggplot2::element_text(
+          color = "black"
+        )
+    )
+}
+
+# ============================================================
+# Histology-specific nomogram points
+# ============================================================
+
+get_fg_histology_points <- function(
+    nom,
+    histology_events = NULL
+) {
+
+  d <- nom$point_table %>%
+
+    dplyr::filter(
+      Variable == "Histology"
+    ) %>%
+
+    dplyr::transmute(
+
+      Histology = as.character(Level),
+
+      Points = Points
+    )
+
+  if (!is.null(histology_events)) {
+
+    d <- d %>%
+
+      dplyr::left_join(
+
+        histology_events %>%
+
+          dplyr::select(
+            Histology,
+            N,
+            Treatment
+          ),
+
+        by = "Histology"
+      )
+  }
+
+  d %>%
+
+    dplyr::arrange(
+      dplyr::desc(Points)
+    )
+}
+
+# ============================================================
+# Publication figure: histology-specific nomogram points
+# ============================================================
+
+plot_fg_histology_points <- function(
+    nom
+) {
+
+  d <- get_fg_histology_points(
+    nom
+  )
+
+  if (nrow(d) == 0L) {
+    stop("Histology is not included in the model.")
+  }
+
+  d <- d %>%
+
+    dplyr::mutate(
+
+      Histology = factor(
+
+        Histology,
+
+        levels = rev(
+          Histology
+        )
+      ),
+
+      Label = sprintf(
+        "%.1f",
+        Points
+      )
+    )
+
+  ggplot2::ggplot(
+
+    d,
+
+    ggplot2::aes(
+
+      x = Points,
+
+      y = Histology
+    )
+
+  ) +
+
+    ggplot2::geom_segment(
+
+      ggplot2::aes(
+
+        x = 0,
+
+        xend = Points,
+
+        yend = Histology
+      ),
+
+      color = "grey75",
+
+      linewidth = 0.5
+    ) +
+
+    ggplot2::geom_point(
+
+      size = 2,
+
+      color = "#3979A8"
+    ) +
+
+    ggplot2::geom_text(
+
+      ggplot2::aes(
+        label = Label
+      ),
+
+      hjust = -0.3,
+
+      size = 3
+    ) +
+
+    ggplot2::scale_x_continuous(
+
+      limits = c(0, 110),
+
+      breaks = seq(0, 100, 20)
+    ) +
+
+    ggplot2::labs(
+
+      x = "Nomogram points",
+
+      y = NULL
+    ) +
+
+    ggplot2::theme_classic(
+      base_size = 10
+    ) +
+
+    ggplot2::theme(
+
+      axis.text =
+        ggplot2::element_text(
+          color = "black"
+        )
+    )
+}
+
+
+# ============================================================
+# Missing data summary before predictor preprocessing
+# ============================================================
+
+summarize_cgp_missing <- function(
+    data,
+    variables
+) {
+
+  d <- as.data.frame(data)
+
+  variables <- intersect(
+    variables,
+    names(d)
+  )
+
+  dplyr::bind_rows(
+
+    lapply(variables, function(v) {
+
+      x <- d[[v]]
+
+      x_chr <- trimws(
+        as.character(x)
+      )
+
+      missing_na <- is.na(x)
+
+      missing_unknown <-
+        !missing_na &
+        tolower(x_chr) == "unknown"
+
+      missing_blank <-
+        !missing_na &
+        x_chr == ""
+
+      missing_nonfinite <-
+        if (is.numeric(x)) {
+
+          !missing_na &
+            !is.finite(x)
+
+        } else {
+
+          rep(
+            FALSE,
+            length(x)
+          )
+        }
+
+      missing_total <-
+        missing_na |
+        missing_unknown |
+        missing_blank |
+        missing_nonfinite
+
+      data.frame(
+
+        Variable = v,
+
+        N = length(x),
+
+        NA_count =
+          sum(missing_na),
+
+        Unknown_count =
+          sum(missing_unknown),
+
+        Blank_count =
+          sum(missing_blank),
+
+        Nonfinite_count =
+          sum(missing_nonfinite),
+
+        Missing_total =
+          sum(missing_total),
+
+        Missing_pct =
+          100 * mean(missing_total)
+      )
+    })
+  ) %>%
+
+    dplyr::arrange(
+      dplyr::desc(Missing_total)
+    )
+}
+
+# ============================================================
+# Sequential exclusion due to predictor preprocessing
+# ============================================================
+
+summarize_cgp_predictor_exclusions <- function(
+    data
+) {
+
+  d <- as.data.frame(data)
+
+  rules <- list(
+
+    PS =
+      !is.na(d$PS) &
+      d$PS != "Unknown",
+
+    Sex =
+      !is.na(d$Sex) &
+      d$Sex != "Unknown",
+
+    Smoking_history =
+      !is.na(d$Smoking_history) &
+      d$Smoking_history != "Unknown",
+
+    Alcoholic_history =
+      !is.na(d$Alcoholic_history) &
+      d$Alcoholic_history != "Unknown",
+
+    time_diagnosis_enroll =
+      !is.na(d$time_diagnosis_enroll),
+
+    Enroll_date =
+      !is.na(d$Enroll_date)
+  )
+
+  retained <- rep(
+    TRUE,
+    nrow(d)
+  )
+
+  result <- lapply(
+
+    names(rules),
+
+    function(v) {
+
+      valid <- rules[[v]] %in% TRUE
+
+      excluded_individual <-
+        sum(!valid)
+
+      excluded_sequential <-
+        sum(retained & !valid)
+
+      retained <<-
+        retained & valid
+
+      data.frame(
+
+        Variable = v,
+
+        Initial_N = nrow(d),
+
+        Excluded_individual =
+          excluded_individual,
+
+        Excluded_sequential =
+          excluded_sequential,
+
+        Remaining_N =
+          sum(retained)
+      )
+    }
+  )
+
+  dplyr::bind_rows(result)
+}
+
+
+# ============================================================
+# Supplementary data quality and classification tables
+# ============================================================
+
+output$CGP_cr_data_quality <- shiny::renderUI({
+
+  print_table <- function(x) {
+
+    if (is.null(x)) {
+
+      return(
+        shiny::tags$p(
+          "Not available."
+        )
+      )
+    }
+
+    shiny::tags$pre(
+
+      paste(
+
+        capture.output(
+
+          print(
+
+            as.data.frame(x),
+
+            row.names = FALSE,
+
+            digits = 4
+          )
+        ),
+
+        collapse = "\n"
+      )
+    )
+  }
+
+  make_section <- function(
+    title,
+    description,
+    data
+  ) {
+
+    shiny::tags$details(
+
+      shiny::tags$summary(
+        shiny::tags$b(title)
+      ),
+
+      shiny::tags$p(
+        description
+      ),
+
+      shiny::tags$div(
+
+        style = paste(
+          "overflow-x: auto;",
+          "max-height: 600px;",
+          "overflow-y: auto;"
+        ),
+
+        print_table(data)
+      )
+    )
+  }
+
+  shiny::tagList(
+
+    make_section(
+
+      "Missing predictors: initial cohort",
+
+      paste(
+        "Missing values are summarized before",
+        "predictor-based exclusions."
+      ),
+
+      OUTPUT_DATA$CGP_missing_predictors
+    ),
+
+    make_section(
+
+      "Missing predictors: valid CR observations",
+
+      paste(
+        "Missing values among patients with",
+        "valid competing-risk data."
+      ),
+
+      OUTPUT_DATA$CGP_missing_predictors_valid
+    ),
+
+    make_section(
+
+      "Predictor exclusions: initial cohort",
+
+      paste(
+        "Individual exclusions may overlap.",
+        "Sequential exclusions represent the",
+        "additional number of patients removed",
+        "at each preprocessing step."
+      ),
+
+      OUTPUT_DATA$CGP_predictor_exclusions
+    ),
+
+    make_section(
+
+      "Predictor exclusions: valid CR observations",
+
+      paste(
+        "Sequential exclusion flow among patients",
+        "with valid competing-risk outcomes."
+      ),
+
+      OUTPUT_DATA$CGP_predictor_exclusions_valid
+    ),
+
+    make_section(
+
+      "Competing-risk exclusion reasons",
+
+      paste(
+        "Each excluded patient is assigned",
+        "the first applicable exclusion reason."
+      ),
+
+      OUTPUT_DATA$CGP_cr_exclusion_reasons
+    ),
+
+    make_section(
+
+      "Competing-risk exclusions by treatment status",
+
+      paste(
+        "Exclusion rates stratified by",
+        "recorded treatment recommendation",
+        "and treatment uptake."
+      ),
+
+      OUTPUT_DATA$CGP_cr_exclusion_by_treatment
+    ),
+
+    shiny::tags$h5(
+
+      paste0(
+
+        "Histology aggregation threshold: ",
+
+        OUTPUT_DATA$CGP_histology_minimum_n
+      )
+    ),
+
+    make_section(
+
+      "OncoTree classification mapping",
+
+      paste(
+        "Mapping from original histology to",
+        "the first-level OncoTree classification",
+        "and the final aggregated category."
+      ),
+
+      OUTPUT_DATA$CGP_histology_mapping
+    ),
+
+    make_section(
+
+      "OncoTree classification: model population",
+
+      paste(
+        "Histology mapping and competing-risk",
+        "event counts in the final model cohort."
+      ),
+
+      OUTPUT_DATA$CGP_histology_mapping_model
+    ),
+
+    make_section(
+
+      "OncoTree LEVEL1 categories",
+
+      "First-level classification before CR exclusions.",
+
+      OUTPUT_DATA$CGP_oncotree_level1
+    ),
+
+    make_section(
+
+      "OncoTree LEVEL1: model population",
+
+      "First-level classification in the final cohort.",
+
+      OUTPUT_DATA$CGP_oncotree_level1_model
+    )
+  )
+})
 

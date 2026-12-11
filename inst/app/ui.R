@@ -940,9 +940,19 @@ ui <- dashboardPage(
       ),
       tabItem("SurvivalandtreatmentafterCGP",
               h6("Figure. Survival analysis after CGP test using the conventional Kaplan–Meier estimator, log–rank test were undertaken with survival package for R. EP: expert panel. RMST, restricted mean survival time."),
-              plotOutput('figure_survival_CGP_1',
-                         height = "800px",
-                         width = "800px"),
+              plotOutput(
+                'figure_survival_CGP_1',
+                height = "800px",
+                width = "800px"
+              ),
+              hr(),
+              uiOutput("CGP_OS_cox_results"),
+              hr(),
+              plotOutput(
+                "figure_CGP_OS_cox_PH",
+                height = "400px",
+                width = "700px"
+              ),
               hr(),
               fluidRow(
                 column(3,

@@ -2,6 +2,7 @@ CGP_benefit_analysis_logic <- function() {
   analysis_env <- new.env()
   clear_reactive_data(OUTPUT_DATA)
   OUTPUT_DATA$CGP_competing_risk_ui <- NULL
+  OUTPUT_DATA$CGP_cr_auc_boot <- NULL
   gc()
   with(analysis_env, {
     withProgress(message = sample(nietzsche)[1], {
@@ -151,6 +152,94 @@ CGP_benefit_analysis_logic <- function() {
             cr_exclusion_reason
           )
 
+        # ============================================================
+        # Competing risk exclusion reasons
+        # ============================================================
+
+        OUTPUT_DATA$CGP_cr_exclusion_reasons <-
+          Data_outcome3 %>%
+
+          dplyr::filter(
+            !cr_valid
+          ) %>%
+
+          dplyr::count(
+
+            cr_exclusion_reason,
+
+            name = "N",
+
+            sort = TRUE
+          ) %>%
+
+          dplyr::mutate(
+
+            Pct_all =
+              100 * N / nrow(Data_outcome3),
+
+            Pct_excluded =
+              100 * N / sum(N)
+          )
+
+        # Exclusions according to recorded treatment status
+        # This is important for assessment of selection bias.
+
+        OUTPUT_DATA$CGP_cr_exclusion_by_treatment <-
+          Data_outcome3 %>%
+
+          dplyr::left_join(
+
+            Data_case_target %>%
+
+              dplyr::transmute(
+
+                ID =
+                  C.CAT調査結果.基本項目.ハッシュID,
+
+                EP_treat = as.character(EP_treat),
+
+                EP_option = as.character(EP_option)
+              ),
+
+            by = "ID"
+
+          ) %>%
+
+          dplyr::group_by(
+
+            EP_option,
+
+            EP_treat
+
+          ) %>%
+
+          dplyr::summarise(
+
+            N = dplyr::n(),
+
+            Valid = sum(
+              cr_valid %in% TRUE
+            ),
+
+            Excluded = sum(
+              !cr_valid
+            ),
+
+            Excluded_pct =
+              100 * Excluded / N,
+
+            .groups = "drop"
+          )
+
+        stopifnot(
+
+          sum(
+            OUTPUT_DATA$CGP_cr_exclusion_reasons$N
+          ) == sum(
+            !Data_outcome3$cr_valid
+          )
+        )
+
         # Check patient ID uniqueness
         if (anyDuplicated(Data_outcome3$ID) > 0L) {
           stop(
@@ -212,6 +301,66 @@ CGP_benefit_analysis_logic <- function() {
             'time_enroll_final',
             'time_diagnosis_enroll',
             'censor', "Lines", "Best_effect", "Panel","Age_raw")
+        # ============================================================
+        # Missing data before predictor preprocessing
+        # ============================================================
+
+        missing_variables <- c(
+
+          "Age",
+          "Age_raw",
+          "Sex",
+          "Histology",
+          "Histology_dummy",
+          "PS",
+          "Panel",
+
+          "Lymph_met",
+          "Brain_met",
+          "Lung_met",
+          "Bone_met",
+          "Liver_met",
+
+          "Smoking_history",
+          "Alcoholic_history",
+
+          "Enroll_date",
+          "time_diagnosis_enroll",
+
+          "Lines",
+          "Best_effect"
+        )
+
+        OUTPUT_DATA$CGP_missing_predictors <-
+          summarize_cgp_missing(
+
+            data = Data_forest,
+
+            variables = missing_variables
+          )
+
+        # Also summarize missingness among valid
+        # competing-risk observations
+
+        OUTPUT_DATA$CGP_missing_predictors_valid <-
+          summarize_cgp_missing(
+
+            data = Data_forest %>%
+
+              dplyr::semi_join(
+
+                Data_outcome3 %>%
+
+                  dplyr::filter(
+                    cr_valid %in% TRUE
+                  ),
+
+                by = "ID"
+              ),
+
+            variables = missing_variables
+          )
+
         #Data_forest$Histology_dummy = paste0(Data_forest$Histology_dummy,"_NOS")
         Data_forest$time_diagnosis_enroll = ifelse(Data_forest$time_diagnosis_enroll > 365.25*1, ">1-year", "<=1-year")
         Data_forest$Enroll_date <- format(as.Date(Data_forest$Enroll_date), "%Y")
@@ -240,7 +389,29 @@ CGP_benefit_analysis_logic <- function() {
             )
           col_added = col_added + 1
         }
+        # Predictor-based exclusion flow
 
+        OUTPUT_DATA$CGP_predictor_exclusions <-
+          summarize_cgp_predictor_exclusions(
+            Data_forest
+          )
+
+        OUTPUT_DATA$CGP_predictor_exclusions_valid <-
+          summarize_cgp_predictor_exclusions(
+
+            Data_forest %>%
+
+              dplyr::semi_join(
+
+                Data_outcome3 %>%
+
+                  dplyr::filter(
+                    cr_valid %in% TRUE
+                  ),
+
+                by = "ID"
+              )
+          )
         Data_forest = Data_forest %>%
           dplyr::filter(PS != "Unknown" & Sex != "Unknown" & Smoking_history != "Unknown" & Alcoholic_history != "Unknown" & !is.na(time_diagnosis_enroll) & !is.na(Enroll_date)) %>%
           dplyr::mutate(
@@ -261,14 +432,121 @@ CGP_benefit_analysis_logic <- function() {
           )
         Data_forest[Data_forest$Best_effect == "NE"]$Best_effect = "Unknown"
         Data_forest$Best_effect = factor(Data_forest$Best_effect, levels = c("SD","CR","PR","PD","Unknown","CTx_naive"))
-        frequent_organs = sort(table(Data_forest$Histology),decreasing = T)
-        frequent_organs_names = names(frequent_organs[frequent_organs>=max(50, input$minimum_pts)])
-        Data_forest = Data_forest %>% dplyr::mutate(
-          Histology = case_when(
-            Histology %in% frequent_organs_names ~ Histology,
-            TRUE ~ Histology_dummy
-          )
+
+        # ============================================================
+        # OncoTree classification mapping
+        # ============================================================
+
+        frequent_organs <- sort(
+
+          table(Data_forest$Histology),
+
+          decreasing = TRUE
         )
+
+        histology_minimum_n <-
+          max(
+            50,
+            input$minimum_pts
+          )
+
+        frequent_organs_names <-
+          names(
+
+            frequent_organs[
+              frequent_organs >= histology_minimum_n
+            ]
+          )
+
+        # Preserve the original classification locally
+        # without adding columns to Data_forest
+
+        histology_mapping_patient <-
+          Data_forest %>%
+
+          dplyr::transmute(
+
+            ID,
+
+            Original_histology =
+              as.character(Histology),
+
+            OncoTree_LEVEL1 =
+              as.character(Histology_dummy),
+
+            Retained_as_individual =
+              Histology %in% frequent_organs_names,
+
+            Final_histology =
+              dplyr::case_when(
+
+                Histology %in% frequent_organs_names ~
+                  as.character(Histology),
+
+                TRUE ~
+                  as.character(Histology_dummy)
+              )
+          )
+
+        # Original model preprocessing: unchanged
+
+        Data_forest <- Data_forest %>%
+
+          dplyr::mutate(
+
+            Histology = dplyr::case_when(
+
+              Histology %in% frequent_organs_names ~
+                Histology,
+
+              TRUE ~ Histology_dummy
+            )
+          )
+
+        # Save actual classification threshold
+
+        OUTPUT_DATA$CGP_histology_minimum_n <-
+          histology_minimum_n
+
+        # Aggregate mapping before CR exclusions
+
+        OUTPUT_DATA$CGP_histology_mapping <-
+          histology_mapping_patient %>%
+
+          dplyr::count(
+
+            Original_histology,
+
+            OncoTree_LEVEL1,
+
+            Final_histology,
+
+            Retained_as_individual,
+
+            name = "N"
+
+          ) %>%
+
+          dplyr::arrange(
+
+            Final_histology,
+
+            dplyr::desc(N)
+          )
+
+        # LEVEL1 classification
+
+        OUTPUT_DATA$CGP_oncotree_level1 <-
+          histology_mapping_patient %>%
+
+          dplyr::count(
+
+            OncoTree_LEVEL1,
+
+            name = "N",
+
+            sort = TRUE
+          )
 
         # ============================================================
         # Fine-Gray model: predictor preparation
@@ -329,6 +607,104 @@ CGP_benefit_analysis_logic <- function() {
             Data_outcome3,
             by = "ID"
           )
+        # ============================================================
+        # OncoTree mapping in the final competing-risk model cohort
+        # ============================================================
+
+        histology_mapping_model <-
+          histology_mapping_patient %>%
+
+          dplyr::inner_join(
+
+            Data_fg %>%
+
+              dplyr::filter(
+                cr_valid %in% TRUE
+              ) %>%
+
+              dplyr::filter(
+
+                complete.cases(
+
+                  dplyr::select(
+                    .,
+                    dplyr::all_of(fg_predictors)
+                  )
+                )
+              ) %>%
+
+              dplyr::select(
+                ID,
+                cr_status
+              ),
+
+            by = "ID"
+          )
+
+        OUTPUT_DATA$CGP_histology_mapping_model <-
+          histology_mapping_model %>%
+
+          dplyr::group_by(
+
+            Original_histology,
+
+            OncoTree_LEVEL1,
+
+            Final_histology,
+
+            Retained_as_individual
+          ) %>%
+
+          dplyr::summarise(
+
+            N = dplyr::n(),
+
+            Treatment = sum(
+              cr_status == 1L
+            ),
+
+            Death = sum(
+              cr_status == 2L
+            ),
+
+            Censored = sum(
+              cr_status == 0L
+            ),
+
+            .groups = "drop"
+
+          ) %>%
+
+          dplyr::arrange(
+
+            Final_histology,
+
+            dplyr::desc(N)
+          )
+
+        OUTPUT_DATA$CGP_oncotree_level1_model <-
+          histology_mapping_model %>%
+
+          dplyr::group_by(
+            OncoTree_LEVEL1
+          ) %>%
+
+          dplyr::summarise(
+
+            N = dplyr::n(),
+
+            Treatment = sum(
+              cr_status == 1L
+            ),
+
+            .groups = "drop"
+
+          ) %>%
+
+          dplyr::arrange(
+            dplyr::desc(N)
+          )
+
         OUTPUT_DATA$CGP_fg_histology_events <-
           Data_fg %>%
           dplyr::filter(cr_valid %in% TRUE) %>%
@@ -904,6 +1280,33 @@ CGP_benefit_analysis_logic <- function() {
           }
         }
 
+        OUTPUT_DATA$CGP_cr_icer_horizons <-
+          tryCatch(
+
+            dplyr::bind_rows(
+
+              calculate_universal_cr_icer(
+                data = Data_outcome3,
+                cohort = "All valid CR observations"
+              ),
+
+              calculate_universal_cr_icer(
+                data = Data_fg %>%
+                  dplyr::filter(
+                    complete.cases(
+                      dplyr::select(
+                        .,
+                        dplyr::all_of(fg_predictors)
+                      )
+                    )
+                  ),
+                cohort = "Prediction model population"
+              )
+            ),
+
+            error = function(e) e
+          )
+
 
         # ============================================================
         # Probabilistic sensitivity analysis
@@ -1214,6 +1617,38 @@ CGP_benefit_analysis_logic <- function() {
                     45 * length(fg_result$times),
                   "px"
                 )
+              ),
+              shiny::tags$h5(
+                "6.1. Histology-specific nomogram points"
+              ),
+
+              shiny::tags$p(
+                paste(
+                  "Histology-specific points are displayed separately",
+                  "to avoid overlapping labels.",
+                  "Add the histology points to the points assigned",
+                  "to the other predictors before calculating",
+                  "the total score."
+                )
+              ),
+
+              shiny::verbatimTextOutput(
+                "CGP_fg_histology_points"
+              ),
+
+              shiny::plotOutput(
+                "figure_CGP_fg_histology_points",
+                height = "800px"
+              ),
+
+              shiny::downloadButton(
+                "download_CGP_fg_nomogram",
+                "Download nomogram (PDF)"
+              ),
+
+              shiny::downloadButton(
+                "download_CGP_fg_histology_points",
+                "Download histology points (PDF)"
               ),
 
 
@@ -1711,6 +2146,29 @@ CGP_benefit_analysis_logic <- function() {
                   shiny::plotOutput(
                     "figure_CGP_cr_comparison_calibration",
                     height = "450px"
+                  ),
+                  shiny::tags$hr(),
+
+                  shiny::tags$h4(
+                    "11.8. Independent bootstrap validation of AUC"
+                  ),
+
+                  shiny::tags$p(
+                    paste(
+                      "Patient-level paired bootstrap with",
+                      "re-estimation of censoring weights.",
+                      "Out-of-fold predictions are held fixed;",
+                      "models are not refitted."
+                    )
+                  ),
+
+                  shiny::actionButton(
+                    "CGP_cr_auc_boot_run",
+                    "Run AUC bootstrap validation"
+                  ),
+
+                  shiny::verbatimTextOutput(
+                    "CGP_cr_auc_boot_table"
                   )
                 )
               }
@@ -1863,6 +2321,29 @@ CGP_benefit_analysis_logic <- function() {
                   shiny::plotOutput(
                     "figure_CGP_cr_sensitivity",
                     height = "450px"
+                  ),
+                  shiny::tags$h5(
+                    "12.6. Patient-centered trade-off"
+                  ),
+
+                  shiny::tags$p(
+                    paste(
+                      "The proportion of tests avoided is calculated",
+                      "among all eligible patients, whereas missed",
+                      "treatment opportunities are calculated among",
+                      "patients who would receive recommended",
+                      "therapy within 12 months."
+                    )
+                  ),
+
+                  shiny::plotOutput(
+                    "figure_CGP_cr_tradeoff_publication",
+                    height = "420px"
+                  ),
+
+                  shiny::downloadButton(
+                    "download_CGP_cr_tradeoff_publication",
+                    "Download publication figure (PDF)"
                   )
                 )
               }
@@ -2052,6 +2533,42 @@ CGP_benefit_analysis_logic <- function() {
                         collapse = "\n"
                       )
                     }
+                  }),
+                  shiny::tags$h5(
+                    "13.8. Universal CGP: ICER by time horizon"
+                  ),
+
+                  shiny::tags$p(
+                    paste(
+                      "Treatment uptake is estimated using the",
+                      "Aalen-Johansen cumulative incidence function,",
+                      "accounting for death as a competing event.",
+                      "The assumed five-year RMST difference is",
+                      "held constant across prediction horizons."
+                    )
+                  ),
+
+                  shiny::tags$pre({
+
+                    z <- OUTPUT_DATA$CGP_cr_icer_horizons
+
+                    if (inherits(z, "error")) {
+
+                      conditionMessage(z)
+
+                    } else {
+
+                      paste(
+                        capture.output(
+                          print(
+                            z,
+                            digits = 5,
+                            row.names = FALSE
+                          )
+                        ),
+                        collapse = "\n"
+                      )
+                    }
                   })
                 )
               }
@@ -2236,6 +2753,29 @@ CGP_benefit_analysis_logic <- function() {
                           ),
                           collapse = "\n"
                         )
+                      ),
+                      shiny::tags$p(
+                        paste(
+                          "These probabilities represent the proportion",
+                          "of bootstrap evaluations in which the fixed",
+                          "threshold achieved its prespecified sensitivity",
+                          "target. Models and thresholds were not refitted",
+                          "within bootstrap samples."
+                        )
+                      ),
+
+                      shiny::plotOutput(
+
+                        "figure_CGP_cr_bootstrap_sensitivity",
+
+                        height = "400px"
+                      ),
+
+                      shiny::downloadButton(
+
+                        "download_CGP_cr_bootstrap_sensitivity",
+
+                        "Download supplementary figure (PDF)"
                       ),
 
                       shiny::tags$h5(
@@ -6585,3 +7125,295 @@ shiny::observeEvent(
   }
 )
 
+shiny::observeEvent(
+  input$CGP_cr_auc_boot_run,
+  {
+
+    shiny::req(
+      OUTPUT_DATA$CGP_fg_cv,
+      OUTPUT_DATA$CGP_cr_rf_cv
+    )
+
+    OUTPUT_DATA$CGP_cr_auc_boot <- NULL
+
+    OUTPUT_DATA$CGP_cr_auc_boot <-
+      tryCatch(
+
+        shiny::withProgress(
+
+          message = "Bootstrapping AUC estimates...",
+
+          value = 0,
+
+          {
+
+            bootstrap_cr_auc(
+
+              fg_cv = OUTPUT_DATA$CGP_fg_cv,
+
+              rf_cv = OUTPUT_DATA$CGP_cr_rf_cv,
+
+              n_boot = 1000L,
+
+              progress = function(b, B) {
+
+                shiny::setProgress(
+                  value = b / B,
+                  detail = paste(b, "/", B)
+                )
+              }
+            )
+          }
+        ),
+
+        error = function(e) e
+      )
+  },
+  ignoreInit = TRUE
+)
+
+
+output$CGP_cr_auc_boot_table <-
+  shiny::renderPrint({
+
+    z <- OUTPUT_DATA$CGP_cr_auc_boot
+
+    shiny::req(z)
+
+    if (inherits(z, "error")) {
+
+      cat(conditionMessage(z))
+
+    } else {
+
+      cat(
+        "riskRegression version:",
+        z$package_version,
+        "\n\n"
+      )
+
+      print(
+
+        z$summary %>%
+          dplyr::mutate(
+
+            p_Wald = format.pval(
+              p_Wald,
+              digits = 3,
+              eps = 0.001
+            )
+          ),
+
+        row.names = FALSE,
+
+        digits = 5
+      )
+    }
+  })
+
+output$figure_CGP_cr_tradeoff_publication <-
+  shiny::renderPlot({
+
+    z <- OUTPUT_DATA$CGP_cr_tradeoff_summary
+
+    shiny::req(z)
+
+    plot_cr_tradeoff_publication(
+      z,
+      models = "FineGray"
+    )
+
+  }, res = 120)
+
+output$download_CGP_cr_tradeoff_publication <-
+  shiny::downloadHandler(
+
+    filename = function() {
+      "CGP_tradeoff_FineGray.pdf"
+    },
+
+    content = function(file) {
+
+      z <- OUTPUT_DATA$CGP_cr_tradeoff_summary
+
+      shiny::req(z)
+
+      ggplot2::ggsave(
+
+        filename = file,
+
+        plot = plot_cr_tradeoff_publication(
+          z,
+          models = "FineGray"
+        ),
+
+        device = grDevices::cairo_pdf,
+
+        width = 180,
+        height = 100,
+        units = "mm"
+      )
+    }
+  )
+
+output$figure_CGP_cr_bootstrap_sensitivity <-
+  shiny::renderPlot({
+
+    psa <- OUTPUT_DATA$CGP_cr_psa
+
+    shiny::req(psa)
+
+    plot_cr_sensitivity_bootstrap(
+      psa
+    )
+
+  }, res = 120)
+
+
+output$download_CGP_cr_bootstrap_sensitivity <-
+  shiny::downloadHandler(
+
+    filename = function() {
+      "CGP_bootstrap_sensitivity.pdf"
+    },
+
+    content = function(file) {
+
+      psa <- OUTPUT_DATA$CGP_cr_psa
+
+      shiny::req(psa)
+
+      ggplot2::ggsave(
+
+        filename = file,
+
+        plot = plot_cr_sensitivity_bootstrap(
+          psa
+        ),
+
+        device = grDevices::cairo_pdf,
+
+        width = 160,
+        height = 100,
+        units = "mm"
+      )
+    }
+  )
+
+output$CGP_fg_histology_points <-
+  shiny::renderPrint({
+
+    nom <- OUTPUT_DATA$CGP_fg_nomogram
+
+    shiny::req(
+      nom,
+      !inherits(nom, "error")
+    )
+
+    z <- get_fg_histology_points(
+
+      nom,
+
+      histology_events =
+        OUTPUT_DATA$CGP_fg_histology_events
+    )
+
+    print(
+
+      z %>%
+
+        dplyr::mutate(
+          Points = round(Points, 2)
+        ),
+
+      row.names = FALSE
+    )
+  })
+
+
+output$figure_CGP_fg_histology_points <-
+  shiny::renderPlot({
+
+    nom <- OUTPUT_DATA$CGP_fg_nomogram
+
+    shiny::req(
+      nom,
+      !inherits(nom, "error")
+    )
+
+    plot_fg_histology_points(nom)
+
+  }, res = 120)
+
+output$download_CGP_fg_nomogram <-
+  shiny::downloadHandler(
+
+    filename = function() {
+      "FineGray_nomogram.pdf"
+    },
+
+    content = function(file) {
+
+      nom <- OUTPUT_DATA$CGP_fg_nomogram
+
+      shiny::req(
+        nom,
+        !inherits(nom, "error")
+      )
+
+      grDevices::cairo_pdf(
+
+        filename = file,
+
+        width = 8.5,
+
+        height = 9
+      )
+
+      on.exit(
+        grDevices::dev.off(),
+        add = TRUE
+      )
+
+      plot_fg_nomogram(
+
+        nom,
+
+        separate_histology = TRUE
+      )
+    }
+  )
+
+
+output$download_CGP_fg_histology_points <-
+  shiny::downloadHandler(
+
+    filename = function() {
+      "FineGray_histology_points.pdf"
+    },
+
+    content = function(file) {
+
+      nom <- OUTPUT_DATA$CGP_fg_nomogram
+
+      shiny::req(
+        nom,
+        !inherits(nom, "error")
+      )
+
+      ggplot2::ggsave(
+
+        filename = file,
+
+        plot = plot_fg_histology_points(nom),
+
+        device = grDevices::cairo_pdf,
+
+        width = 110,
+
+        height = 210,
+
+        units = "mm"
+      )
+    }
+  )

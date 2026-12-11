@@ -1006,7 +1006,8 @@ output$figure_survival_CGP_1 = renderPlot({
       OUTPUT_DATA$figure_surv_CGP_Data_MAF_target,
       OUTPUT_DATA$figure_surv_CGP_Data_drug,
       input$RMST_CGP)
-
+  OUTPUT_DATA$CGP_OS_cox <- NULL
+  OUTPUT_DATA$CGP_OS_cox_error <- NULL
   Data_survival_interactive = OUTPUT_DATA$figure_surv_CGP_Data_survival_interactive
   Data_MAF_target = OUTPUT_DATA$figure_surv_CGP_Data_MAF_target
   Data_drug = OUTPUT_DATA$figure_surv_CGP_Data_drug
@@ -1189,8 +1190,42 @@ output$figure_survival_CGP_1 = renderPlot({
       )
       out_path <- file.path(tempdir(), "love_plot_PSM.pdf")
       ggsave(filename = out_path, plot = p, width = 7, height = min(nrow(bal$Balance)/9+2, 45))
+
       Data_matched$pair_id <- Data_matched$subclass
-      # CGPサバイバル解析実行
+
+      # ============================================================
+      # Multivariable Cox regression
+      # ============================================================
+
+      cox_result <- tryCatch(
+
+        compare_CGP_cox(
+
+          data_original = Data_survival,
+
+          data_matched = Data_matched,
+
+          covariates =
+            input$propensity_survival_CGP,
+
+          pair_var = "pair_id"
+        ),
+
+        error = function(e) e
+      )
+
+      if (inherits(cox_result, "error")) {
+
+        OUTPUT_DATA$CGP_OS_cox_error <-
+          conditionMessage(cox_result)
+
+      } else {
+
+        OUTPUT_DATA$CGP_OS_cox <-
+          cox_result
+      }
+
+      # Existing Kaplan-Meier and RMST analysis
       survival_compare_and_plot_match(
         data = Data_matched,
         time_var = "time_enroll_final",
@@ -2028,3 +2063,328 @@ output$figure_surv_CGP = renderPlot({
     )
   }
 })
+
+
+# ============================================================
+# Cox regression results UI
+# ============================================================
+
+output$CGP_OS_cox_results <- shiny::renderUI({
+
+  if (!is.null(OUTPUT_DATA$CGP_OS_cox_error)) {
+
+    return(
+      shiny::tags$pre(
+        OUTPUT_DATA$CGP_OS_cox_error,
+        style = "color: red;"
+      )
+    )
+  }
+
+  z <- OUTPUT_DATA$CGP_OS_cox
+
+  if (is.null(z)) {
+
+    return(
+      shiny::tags$p(
+        paste(
+          "Cox regression results will be displayed",
+          "after propensity score matching."
+        )
+      )
+    )
+  }
+
+  format_cox_table <- function(d) {
+
+    d %>%
+      dplyr::mutate(
+
+        HR = round(HR, 3),
+
+        CI = sprintf(
+          "%.3f - %.3f",
+          CI_lower,
+          CI_upper
+        ),
+
+        p_value = format.pval(
+          p_value,
+          digits = 3,
+          eps = 0.001
+        )
+
+      ) %>%
+      dplyr::select(
+        -CI_lower,
+        -CI_upper
+      )
+  }
+
+  comparison <- format_cox_table(
+    z$comparison
+  ) %>%
+    dplyr::mutate(
+
+      PH_treatment_p = format.pval(
+        PH_treatment_p,
+        digits = 3,
+        eps = 0.001
+      ),
+
+      PH_global_p = format.pval(
+        PH_global_p,
+        digits = 3,
+        eps = 0.001
+      )
+    )
+
+  print_table <- function(x) {
+
+    shiny::tags$pre(
+      paste(
+        capture.output(
+          print(x, row.names = FALSE)
+        ),
+        collapse = "\n"
+      )
+    )
+  }
+
+  model_tabs <- lapply(
+
+    names(z$models),
+
+    function(model_name) {
+
+      m <- z$models[[model_name]]
+
+      if (inherits(m, "error")) {
+
+        return(
+          shiny::tabPanel(
+            title = model_name,
+            shiny::tags$pre(
+              conditionMessage(m),
+              style = "color: red;"
+            )
+          )
+        )
+      }
+
+      shiny::tabPanel(
+
+        title = model_name,
+
+        shiny::tags$br(),
+
+        shiny::tags$h4(
+          "Sample summary"
+        ),
+
+        print_table(m$summary),
+
+        shiny::tags$h4(
+          "Model formula"
+        ),
+
+        shiny::tags$pre(
+          paste(
+            deparse(m$formula),
+            collapse = "\n"
+          )
+        ),
+
+        shiny::tags$h4(
+          "Regression results"
+        ),
+
+        print_table(
+          format_cox_table(m$results)
+        ),
+
+        shiny::tags$h4(
+          "Missing data"
+        ),
+
+        print_table(m$missing),
+
+        shiny::tags$h4(
+          "Removed constant covariates"
+        ),
+
+        shiny::tags$p(
+          if (length(m$removed) == 0L) {
+            "None"
+          } else {
+            paste(
+              m$removed,
+              collapse = ", "
+            )
+          }
+        ),
+
+        shiny::tags$h4(
+          "Proportional hazards assumption"
+        ),
+
+        shiny::tags$p(
+          paste(
+            "The proportional hazards assumption",
+            "was evaluated using scaled Schoenfeld",
+            "residuals. Small p-values suggest",
+            "potential time-varying effects.",
+            "A non-significant result does not",
+            "establish proportional hazards."
+          )
+        ),
+
+        if (!is.null(m$ph_table)) {
+
+          print_table(
+
+            m$ph_table %>%
+              dplyr::mutate(
+                p = format.pval(
+                  p,
+                  digits = 3,
+                  eps = 0.001
+                )
+              )
+          )
+
+        } else {
+
+          shiny::tags$pre(
+            conditionMessage(m$ph)
+          )
+        },
+
+        shiny::tags$h4(
+          "Model warnings"
+        ),
+
+        shiny::tags$pre(
+          if (length(m$warnings) == 0L) {
+            "None"
+          } else {
+            paste(
+              m$warnings,
+              collapse = "\n"
+            )
+          }
+        )
+      )
+    }
+  )
+
+  shiny::tagList(
+
+    shiny::tags$h3(
+      "Cox proportional hazards regression"
+    ),
+
+    shiny::tags$p(
+      paste(
+        "Hazard ratios compare Group 2 with Group 1.",
+        "A hazard ratio below 1 indicates a lower",
+        "estimated mortality hazard in Group 2.",
+        "Multivariable models adjust for the same",
+        "covariates used in propensity score matching."
+      )
+    ),
+
+    shiny::tags$p(
+      paste(
+        "For matched cohorts, robust standard errors",
+        "account for within-pair dependence.",
+        "Covariate adjustment after matching is",
+        "performed to assess potential residual",
+        "imbalance."
+      )
+    ),
+
+    shiny::tags$h4(
+      "Comparison of treatment hazard ratios"
+    ),
+
+    shiny::tags$div(
+      style = "overflow-x: auto;",
+      print_table(comparison)
+    ),
+
+    shiny::tags$small(
+      paste(
+        "These analyses estimate associations",
+        "and do not establish causal treatment",
+        "effects in an observational cohort."
+      )
+    ),
+
+    shiny::tags$hr(),
+
+    do.call(
+      shiny::tabsetPanel,
+      c(
+        list(
+          id = "CGP_OS_cox_tabs",
+          type = "tabs"
+        ),
+        model_tabs
+      )
+    )
+  )
+})
+
+
+# ============================================================
+# Schoenfeld residual plot for treatment group
+# ============================================================
+
+output$figure_CGP_OS_cox_PH <- shiny::renderPlot({
+
+  z <- OUTPUT_DATA$CGP_OS_cox
+
+  shiny::req(z)
+
+  m <- z$models[["Matched: multivariable"]]
+
+  shiny::validate(
+    shiny::need(
+      !inherits(m, "error"),
+      "Multivariable Cox model unavailable."
+    )
+  )
+
+  ph <- m$ph
+
+  shiny::validate(
+    shiny::need(
+      !inherits(ph, "error"),
+      "Schoenfeld residuals unavailable."
+    )
+  )
+
+  shiny::validate(
+    shiny::need(
+      "Group" %in% colnames(ph$y),
+      "Treatment residuals unavailable."
+    )
+  )
+
+  plot(
+    ph,
+    var = "Group",
+    resid = TRUE,
+    se = TRUE,
+    main = "Proportional hazards: treatment group"
+  )
+
+  abline(
+    h = stats::coef(m$model)["Group2"],
+    lty = 2,
+    col = "red"
+  )
+
+}, res = 110)
+

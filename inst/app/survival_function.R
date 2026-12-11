@@ -1864,3 +1864,532 @@ calculate_iptw_age <- function(data, ref_surv_list, time_var = "time_pre", age_v
 
   return(data)
 }
+
+
+# ============================================================
+# Multivariable Cox regression for CGP survival analysis
+# ============================================================
+
+fit_CGP_cox <- function(
+    data,
+    covariates = character(0),
+    matched = FALSE,
+    pair_var = "pair_id"
+) {
+
+  d <- as.data.frame(data)
+
+  covariates <- unique(covariates)
+
+  # Exclude treatment and outcome variables
+  covariates <- setdiff(
+    covariates,
+    c(
+      "Group",
+      "Group_0_1",
+      "time_enroll_final",
+      "censor",
+      "pair_id",
+      "subclass",
+      "weights",
+      "distance"
+    )
+  )
+
+  required <- c(
+    "time_enroll_final",
+    "censor",
+    "Group",
+    covariates
+  )
+
+  if (matched) {
+    required <- c(required, pair_var)
+  }
+
+  missing_columns <- setdiff(
+    required,
+    names(d)
+  )
+
+  if (length(missing_columns) > 0L) {
+
+    stop(
+      "Missing columns: ",
+      paste(missing_columns, collapse = ", ")
+    )
+  }
+
+  N_initial <- nrow(d)
+
+  d <- d[
+    ,
+    unique(required),
+    drop = FALSE
+  ]
+
+  # Group 1 = reference
+  # Group 2 = comparison
+  d$Group <- factor(
+    as.character(d$Group),
+    levels = c("1", "2")
+  )
+
+  # Convert categorical predictors
+  for (v in covariates) {
+
+    if (is.character(d[[v]]) ||
+        is.logical(d[[v]])) {
+
+      d[[v]] <- factor(d[[v]])
+    }
+  }
+
+  # Missing data summary
+  missing_summary <- data.frame(
+
+    Variable = names(d),
+
+    Missing = vapply(
+      d,
+      function(x) sum(is.na(x)),
+      integer(1)
+    ),
+
+    row.names = NULL
+  )
+
+  # Valid survival data
+  valid <- complete.cases(d) &
+    is.finite(d$time_enroll_final) &
+    d$time_enroll_final >= 0 &
+    d$censor %in% c(0, 1)
+
+  d <- d[valid, , drop = FALSE]
+
+  # Retain complete matched pairs
+  if (matched) {
+
+    pair_table <- table(
+      d[[pair_var]],
+      d$Group
+    )
+
+    valid_pairs <- rownames(pair_table)[
+
+      pair_table[, "1"] == 1L &
+        pair_table[, "2"] == 1L
+    ]
+
+    d <- d[
+      d[[pair_var]] %in% valid_pairs,
+      ,
+      drop = FALSE
+    ]
+  }
+
+  d <- droplevels(d)
+
+  if (nrow(d) == 0L ||
+      length(unique(d$Group)) != 2L) {
+
+    stop("Two valid survival groups are required.")
+  }
+
+  if (sum(d$censor == 1L) == 0L) {
+    stop("No death events.")
+  }
+
+  # Remove constant covariates
+  covariates_used <- covariates[
+    vapply(
+
+      covariates,
+
+      function(v) {
+        length(unique(d[[v]])) > 1L
+      },
+
+      logical(1)
+    )
+  ]
+
+  removed <- setdiff(
+    covariates,
+    covariates_used
+  )
+
+  # Cox model formula
+  formula_cox <- stats::reformulate(
+
+    termlabels = c(
+      "Group",
+      covariates_used
+    ),
+
+    response =
+      "survival::Surv(time_enroll_final, censor)"
+  )
+
+  warnings_cox <- character(0)
+
+  fit <- withCallingHandlers({
+
+    if (matched) {
+
+      survival::coxph(
+
+        formula_cox,
+
+        data = d,
+
+        cluster = d[[pair_var]],
+
+        robust = TRUE,
+
+        ties = "efron",
+
+        x = TRUE,
+        y = TRUE,
+        model = TRUE,
+
+        control = survival::coxph.control(
+          iter.max = 50
+        )
+      )
+
+    } else {
+
+      survival::coxph(
+
+        formula_cox,
+
+        data = d,
+
+        ties = "efron",
+
+        x = TRUE,
+        y = TRUE,
+        model = TRUE,
+
+        control = survival::coxph.control(
+          iter.max = 50
+        )
+      )
+    }
+
+  }, warning = function(w) {
+
+    warnings_cox <<- c(
+      warnings_cox,
+      conditionMessage(w)
+    )
+
+    invokeRestart("muffleWarning")
+  })
+
+  # ----------------------------------------------------------
+  # Regression coefficients
+  # ----------------------------------------------------------
+
+  beta <- stats::coef(fit)
+
+  se <- sqrt(
+    diag(stats::vcov(fit))
+  )
+
+  z <- beta / se
+
+  results <- data.frame(
+
+    Variable = names(beta),
+
+    HR = exp(beta),
+
+    CI_lower = exp(
+      beta - 1.96 * se
+    ),
+
+    CI_upper = exp(
+      beta + 1.96 * se
+    ),
+
+    p_value = 2 * stats::pnorm(
+      abs(z),
+      lower.tail = FALSE
+    ),
+
+    row.names = NULL
+  )
+
+  # Treatment effect
+  treatment_result <- results[
+    results$Variable == "Group2",
+    ,
+    drop = FALSE
+  ]
+
+  if (nrow(treatment_result) != 1L ||
+      !is.finite(treatment_result$HR) ||
+      !is.finite(treatment_result$CI_lower) ||
+      !is.finite(treatment_result$CI_upper) ||
+      anyNA(treatment_result)) {
+
+    stop("Treatment HR could not be estimated reliably.")
+  }
+
+  # ----------------------------------------------------------
+  # Proportional hazards assumption
+  # ----------------------------------------------------------
+
+  ph <- tryCatch(
+
+    survival::cox.zph(
+      fit,
+      transform = "km",
+      terms = TRUE,
+      global = TRUE
+    ),
+
+    error = function(e) e
+  )
+
+  ph_table <- if (inherits(ph, "error")) {
+
+    NULL
+
+  } else {
+
+    data.frame(
+      Variable = rownames(ph$table),
+      ph$table,
+      row.names = NULL
+    )
+  }
+
+  # ----------------------------------------------------------
+  # Model population summary
+  # ----------------------------------------------------------
+
+  sample_summary <- data.frame(
+
+    Item = c(
+      "Initial observations",
+      "Analyzed observations",
+      "Excluded observations",
+      "Group 1",
+      "Group 2",
+      "Deaths",
+      "Right censored",
+      "Matched pairs",
+      "Covariates",
+      "Regression coefficients"
+    ),
+
+    N = c(
+      N_initial,
+      nrow(d),
+      N_initial - nrow(d),
+      sum(d$Group == "1"),
+      sum(d$Group == "2"),
+      sum(d$censor == 1L),
+      sum(d$censor == 0L),
+
+      if (matched) {
+        length(unique(d[[pair_var]]))
+      } else {
+        NA_integer_
+      },
+
+      length(covariates_used),
+
+      sum(!is.na(beta))
+    )
+  )
+
+  return(
+    list(
+      model = fit,
+      formula = formula_cox,
+      results = results,
+      treatment = treatment_result,
+      summary = sample_summary,
+      missing = missing_summary,
+      covariates = covariates_used,
+      removed = removed,
+      ph = ph,
+      ph_table = ph_table,
+      warnings = unique(warnings_cox),
+      matched = matched
+    )
+  )
+}
+
+
+# ============================================================
+# Compare Cox models before and after propensity score matching
+# ============================================================
+
+compare_CGP_cox <- function(
+    data_original,
+    data_matched,
+    covariates,
+    pair_var = "pair_id"
+) {
+
+  # Check mutually exclusive groups
+  id_var <- "C.CAT調査結果.基本項目.ハッシュID"
+
+  if (id_var %in% names(data_original)) {
+
+    if (anyDuplicated(data_original[[id_var]]) > 0L) {
+
+      stop(
+        "Duplicated patient IDs detected. ",
+        "The two survival groups must be mutually exclusive."
+      )
+    }
+  }
+
+  # Model definitions
+  model_names <- c(
+
+    "Unmatched: univariable",
+
+    "Unmatched: multivariable",
+
+    "Matched: treatment only",
+
+    "Matched: multivariable"
+  )
+
+  models <- list(
+
+    function() {
+      fit_CGP_cox(
+        data = data_original
+      )
+    },
+
+    function() {
+      fit_CGP_cox(
+        data = data_original,
+        covariates = covariates
+      )
+    },
+
+    function() {
+      fit_CGP_cox(
+        data = data_matched,
+        matched = TRUE,
+        pair_var = pair_var
+      )
+    },
+
+    function() {
+      fit_CGP_cox(
+        data = data_matched,
+        covariates = covariates,
+        matched = TRUE,
+        pair_var = pair_var
+      )
+    }
+  )
+
+  results <- lapply(
+
+    models,
+
+    function(fun) {
+
+      tryCatch(
+        fun(),
+        error = function(e) e
+      )
+    }
+  )
+
+  names(results) <- model_names
+
+  # Extract treatment HR from each model
+  comparison <- dplyr::bind_rows(
+
+    lapply(seq_along(results), function(k) {
+
+      z <- results[[k]]
+
+      if (inherits(z, "error")) {
+
+        return(
+          data.frame(
+            Model = model_names[k],
+            N = NA_integer_,
+            Deaths = NA_integer_,
+            HR = NA_real_,
+            CI_lower = NA_real_,
+            CI_upper = NA_real_,
+            p_value = NA_real_,
+            PH_treatment_p = NA_real_,
+            PH_global_p = NA_real_,
+            Warning = conditionMessage(z)
+          )
+        )
+      }
+
+      ph_group <- NA_real_
+      ph_global <- NA_real_
+
+      if (!inherits(z$ph, "error")) {
+
+        if ("Group" %in% rownames(z$ph$table)) {
+
+          ph_group <- z$ph$table[
+            "Group", "p"
+          ]
+        }
+
+        if ("GLOBAL" %in% rownames(z$ph$table)) {
+
+          ph_global <- z$ph$table[
+            "GLOBAL", "p"
+          ]
+        }
+      }
+
+      data.frame(
+
+        Model = model_names[k],
+
+        N = z$model$n,
+
+        Deaths = z$model$nevent,
+
+        HR = z$treatment$HR,
+
+        CI_lower = z$treatment$CI_lower,
+
+        CI_upper = z$treatment$CI_upper,
+
+        p_value = z$treatment$p_value,
+
+        PH_treatment_p = ph_group,
+
+        PH_global_p = ph_global,
+
+        Warning = paste(
+          z$warnings,
+          collapse = "; "
+        )
+      )
+    })
+  )
+
+  return(
+    list(
+      comparison = comparison,
+      models = results
+    )
+  )
+}
+
+
