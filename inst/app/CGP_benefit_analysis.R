@@ -9199,3 +9199,202 @@ register_revision_plot(
   height = 95
 )
 
+# ============================================================
+# Supplementary data quality and classification tables
+# ============================================================
+
+output$CGP_cr_data_quality <- shiny::renderUI({
+
+  print_table <- function(x) {
+
+    if (is.null(x)) {
+
+      return(
+        shiny::tags$p(
+          "Not available."
+        )
+      )
+    }
+
+    shiny::tags$pre(
+
+      paste(
+
+        capture.output(
+
+          print(
+
+            as.data.frame(x),
+
+            row.names = FALSE,
+
+            digits = 4
+          )
+        ),
+
+        collapse = "\n"
+      )
+    )
+  }
+
+  make_section <- function(
+    title,
+    description,
+    data
+  ) {
+
+    shiny::tags$details(
+
+      shiny::tags$summary(
+        shiny::tags$b(title)
+      ),
+
+      shiny::tags$p(
+        description
+      ),
+
+      shiny::tags$div(
+
+        style = paste(
+          "overflow-x: auto;",
+          "max-height: 600px;",
+          "overflow-y: auto;"
+        ),
+
+        print_table(data)
+      )
+    )
+  }
+
+  shiny::tagList(
+
+    make_section(
+
+      "Missing predictors: initial cohort",
+
+      paste(
+        "Missing values are summarized before",
+        "predictor-based exclusions."
+      ),
+
+      OUTPUT_DATA$CGP_missing_predictors
+    ),
+
+    make_section(
+
+      "Missing predictors: valid CR observations",
+
+      paste(
+        "Missing values among patients with",
+        "valid competing-risk data."
+      ),
+
+      OUTPUT_DATA$CGP_missing_predictors_valid
+    ),
+
+    make_section(
+
+      "Predictor exclusions: initial cohort",
+
+      paste(
+        "Individual exclusions may overlap.",
+        "Sequential exclusions represent the",
+        "additional number of patients removed",
+        "at each preprocessing step."
+      ),
+
+      OUTPUT_DATA$CGP_predictor_exclusions
+    ),
+
+    make_section(
+
+      "Predictor exclusions: valid CR observations",
+
+      paste(
+        "Sequential exclusion flow among patients",
+        "with valid competing-risk outcomes."
+      ),
+
+      OUTPUT_DATA$CGP_predictor_exclusions_valid
+    ),
+
+    make_section(
+
+      "Competing-risk exclusion reasons",
+
+      paste(
+        "Each excluded patient is assigned",
+        "the first applicable exclusion reason."
+      ),
+
+      OUTPUT_DATA$CGP_cr_exclusion_reasons
+    ),
+
+    make_section(
+
+      "Competing-risk exclusions by treatment status",
+
+      paste(
+        "Exclusion rates stratified by",
+        "recorded treatment recommendation",
+        "and treatment uptake."
+      ),
+
+      OUTPUT_DATA$CGP_cr_exclusion_by_treatment
+    ),
+
+    shiny::tags$h5(
+
+      paste0(
+
+        "Histology aggregation threshold: ",
+
+        OUTPUT_DATA$CGP_histology_minimum_n
+      )
+    ),
+
+    make_section(
+
+      "OncoTree classification mapping",
+
+      paste(
+        "Mapping from original histology to",
+        "the first-level OncoTree classification",
+        "and the final aggregated category."
+      ),
+
+      OUTPUT_DATA$CGP_histology_mapping
+    ),
+
+    make_section(
+
+      "OncoTree classification: model population",
+
+      paste(
+        "Histology mapping and competing-risk",
+        "event counts in the final model cohort."
+      ),
+
+      OUTPUT_DATA$CGP_histology_mapping_model
+    ),
+
+    make_section(
+
+      "OncoTree LEVEL1 categories",
+
+      "First-level classification before CR exclusions.",
+
+      OUTPUT_DATA$CGP_oncotree_level1
+    ),
+
+    make_section(
+
+      "OncoTree LEVEL1: model population",
+
+      "First-level classification in the final cohort.",
+
+      OUTPUT_DATA$CGP_oncotree_level1_model
+    )
+  )
+})
+
