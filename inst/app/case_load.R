@@ -968,7 +968,17 @@ if (CCAT_FLAG & file.exists(file.path(app_dir, "source", "clinical_data_whole.qs
 
 Data_case =  reactive({
   clin_tmp = Data_case_raw()
-  if(input$histology_detail == "Yes, use oncotree 1st level"){
+  # Match the original OncoTree labels before grouping changes the output labels.
+  selected_histology <- rep(TRUE, nrow(clin_tmp))
+  if (length(input$organ) > 0L) {
+    selected_histology <- clin_tmp$症例.基本情報.がん種.OncoTree.LEVEL1. %in% input$organ
+  }
+  if (length(input$histology) > 0L) {
+    selected_histology <- selected_histology &
+      clin_tmp$症例.基本情報.がん種.OncoTree..名称. %in% input$histology
+  }
+
+  if (identical(input$histology_detail, "Yes, use oncotree 1st level")) {
     clin_tmp$症例.基本情報.がん種.OncoTree. = clin_tmp$症例.基本情報.がん種.OncoTree.LEVEL1.
     clin_tmp$症例.基本情報.がん種.OncoTree..名称. = clin_tmp$症例.基本情報.がん種.OncoTree.LEVEL1.
   }
@@ -1024,7 +1034,7 @@ Data_case =  reactive({
   clin_tmp <- clin_tmp %>%
     # ① cancer name によるがん種名称の再設定
     {
-      if (!is.null(input$minimum_pts) & input$minimum_pts != 1) {
+      if (!is.null(input$minimum_pts) && input$minimum_pts != 1) {
         Cancername <- clin_tmp %>%
           distinct(C.CAT調査結果.基本項目.ハッシュID, 症例.基本情報.がん種.OncoTree.) %>%
           pull(症例.基本情報.がん種.OncoTree.)
@@ -1041,9 +1051,7 @@ Data_case =  reactive({
       } else .
     } %>%
     # ② 各フィルター処理（NULL チェック付き）
-    { if (!is.null(input$histology))
-      filter(., 症例.基本情報.がん種.OncoTree..名称. %in% input$histology)
-      else . } %>%
+    dplyr::filter(.env$selected_histology) %>%
     { if (!is.null(input$panel))
       filter(., 症例.検体情報.パネル.名称. %in% input$panel)
       else . } %>%

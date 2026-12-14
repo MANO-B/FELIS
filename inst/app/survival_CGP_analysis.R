@@ -2214,6 +2214,7 @@ output$CGP_survival_summary <- shiny::renderUI({
 
   cr_summary <- OUTPUT_DATA$CGP_cr_summary
   cr_cif <- OUTPUT_DATA$CGP_cr_cif
+  cr_data <- OUTPUT_DATA$CGP_cr_data
 
   if (is.null(cr_summary)) {
 
@@ -2346,25 +2347,74 @@ output$CGP_survival_summary <- shiny::renderUI({
     )
   }
 
+
+  # Observed event counts at CIF evaluation horizons
+
+  event_count_table <- NULL
+
+  if (!is.null(cr_data) &&
+      !is.null(cr_cif) &&
+      !inherits(cr_cif, "error")) {
+
+    evaluation_months <-
+      cr_cif$times / 365.25 * 12
+
+    count_data <- summarize_CGP_cr_followup(
+
+      data = cr_data,
+
+      months = evaluation_months
+    )
+
+    event_count_table <- rbind(
+
+      "Initial N" =
+        count_data$Initial_N,
+
+      "Number at risk" =
+        count_data$Number_at_risk,
+
+      "Cumulative treatment events" =
+        count_data$Treatment_events,
+
+      "Cumulative competing deaths" =
+        count_data$Competing_deaths,
+
+      "Cumulative right censoring" =
+        count_data$Right_censored,
+
+      "Event-free observed" =
+        count_data$Event_free_observed,
+
+      "Crude treatment uptake (%)" =
+        round(
+          count_data$Crude_treatment_pct,
+          2
+        )
+    )
+
+    colnames(event_count_table) <- paste0(
+
+      round(evaluation_months),
+
+      " months"
+    )
+  }
+
   shiny::tagList(
 
     shiny::tags$h3(
-      "Survival after CGP: Summary"
+      "Competing risk analysis of CGP-recommended therapy initiation"
     ),
 
     shiny::tags$p(
-
       paste(
-
-        "This report summarizes data quality and",
-
-        "the cumulative incidence of receiving",
-
-        "CGP-recommended therapy, accounting for",
-
-        "death before treatment initiation as",
-
-        "a competing event."
+        "This analysis evaluates the cumulative incidence",
+        "of initiating CGP-recommended therapy after CGP",
+        "enrollment, treating death before therapy",
+        "initiation as a competing event.",
+        "Data quality, exclusion criteria, and",
+        "cumulative incidence estimates are summarized below."
       )
     ),
 
@@ -2544,7 +2594,7 @@ output$CGP_survival_summary <- shiny::renderUI({
     # --------------------------------------------------------
 
     shiny::tags$h4(
-      "3. Cumulative incidence (%)"
+      "3. Cumulative incidence and observed event counts"
     ),
 
     shiny::tags$p(
@@ -2572,17 +2622,75 @@ output$CGP_survival_summary <- shiny::renderUI({
         style = "color: red;"
       )
 
+
     } else if (!is.null(cif_table)) {
 
-      print_table(
+      shiny::tagList(
 
-        cif_table,
+        shiny::tags$h5(
+          "3.1. Observed event counts"
+        ),
 
-        row_names = TRUE
+        print_table(
+
+          event_count_table,
+
+          row_names = TRUE
+        ),
+
+        shiny::tags$p(
+
+          shiny::tags$small(
+
+            paste(
+
+              "Initial N is the total number of valid",
+
+              "competing-risk observations.",
+
+              "Event counts are cumulative.",
+
+              "Number at risk represents patients",
+
+              "who remain event-free and under",
+
+              "observation immediately before",
+
+              "each time point."
+            )
+          )
+        ),
+
+        shiny::tags$h5(
+          "3.2. Estimated cumulative incidence (%)"
+        ),
+
+        print_table(
+
+          cif_table,
+
+          row_names = TRUE
+        ),
+
+        shiny::tags$p(
+
+          shiny::tags$small(
+
+            paste(
+
+              "Cumulative incidence estimates account",
+
+              "for competing deaths and right censoring.",
+
+              "They are not equivalent to crude event",
+
+              "counts divided by the initial sample size."
+            )
+          )
+        )
       )
 
     } else {
-
       shiny::tags$p(
         "Cumulative incidence is not available."
       )
@@ -2614,6 +2722,11 @@ output$CGP_survival_summary <- shiny::renderUI({
 # Cumulative incidence plot for the survival summary
 # ============================================================
 
+
+# ============================================================
+# Competing-risk CIF curves with extended risk table
+# ============================================================
+
 output$figure_CGP_survival_summary_CIF <-
   shiny::renderPlot({
 
@@ -2630,18 +2743,36 @@ output$figure_CGP_survival_summary_CIF <-
     shiny::validate(
 
       shiny::need(
+
         nrow(d) > 0,
+
         "No valid competing-risk observations."
       )
     )
 
-    fit <- cmprsk::cuminc(
+    # Use the same cumulative incidence estimates
+    # as those displayed in the summary table.
 
-      ftime = d$cr_time,
+    cr_cif <- OUTPUT_DATA$CGP_cr_cif
 
-      fstatus = d$cr_status,
+    shiny::req(cr_cif)
 
-      cencode = 0
+    shiny::validate(
+
+      shiny::need(
+
+        !inherits(cr_cif, "error"),
+
+        "Cumulative incidence estimates are unavailable."
+      )
+    )
+
+    fit <- cr_cif$fit
+
+    max_months <- 24
+
+    time_breaks <- seq(
+      0, max_months, by = 6
     )
 
     event_names <- c(
@@ -2654,6 +2785,17 @@ output$figure_CGP_survival_summary_CIF <-
       "Death before therapy"
     )
 
+    event_colors <- c(
+
+      "Recommended therapy" = "#3979A8",
+
+      "Death before therapy" = "#DD4B39"
+    )
+
+    # --------------------------------------------------------
+    # 1. Cumulative incidence curve data
+    # --------------------------------------------------------
+
     plot_data <- dplyr::bind_rows(
 
       lapply(seq_along(event_names), function(i) {
@@ -2661,6 +2803,7 @@ output$figure_CGP_survival_summary_CIF <-
         key <- event_names[i]
 
         if (!key %in% names(fit)) {
+
           return(NULL)
         }
 
@@ -2687,7 +2830,24 @@ output$figure_CGP_survival_summary_CIF <-
       )
     )
 
-    ggplot2::ggplot(
+    # Shared horizontal axis
+
+    common_x <- ggplot2::scale_x_continuous(
+
+      breaks = time_breaks,
+
+      limits = c(0, max_months),
+
+      expand = ggplot2::expansion(
+        mult = c(0.045, 0.045)
+      )
+    )
+
+    # --------------------------------------------------------
+    # 2. Main CIF plot
+    # --------------------------------------------------------
+
+    p_cif <- ggplot2::ggplot(
 
       plot_data,
 
@@ -2717,27 +2877,29 @@ output$figure_CGP_survival_summary_CIF <-
 
       ggplot2::scale_x_continuous(
 
-        breaks = seq(0, 24, 3)
+        breaks = time_breaks,
+
+        expand = ggplot2::expansion(
+          mult = c(0.045, 0.045)
+        )
       ) +
 
       ggplot2::scale_y_continuous(
 
-        labels = scales::label_percent()
+        labels = scales::label_percent(
+          accuracy = 1
+        ),
+
+        breaks = seq(0, 1, 0.2)
       ) +
 
       ggplot2::scale_color_manual(
-
-        values = c(
-
-          "Recommended therapy" = "#3979A8",
-
-          "Death before therapy" = "#DD4B39"
-        )
+        values = event_colors
       ) +
 
       ggplot2::coord_cartesian(
 
-        xlim = c(0, 24),
+        xlim = c(0, max_months),
 
         ylim = c(0, 1)
       ) +
@@ -2757,8 +2919,274 @@ output$figure_CGP_survival_summary_CIF <-
 
       ggplot2::theme(
 
-        legend.position = "bottom"
+        legend.position = "bottom",
+
+        axis.text =
+          ggplot2::element_text(
+            color = "black"
+          )
       )
 
+    # --------------------------------------------------------
+    # 3. Extended number-at-risk table
+    # --------------------------------------------------------
+
+    risk_data <- summarize_CGP_cr_followup(
+
+      data = d,
+
+      months = time_breaks
+    )
+
+    risk_table <- risk_data %>%
+
+      dplyr::select(
+
+        Months,
+
+        Number_at_risk,
+
+        Treatment_events,
+
+        Competing_deaths,
+
+        Right_censored
+      ) %>%
+
+      tidyr::pivot_longer(
+
+        cols = -Months,
+
+        names_to = "Item",
+
+        values_to = "N"
+      ) %>%
+
+      dplyr::mutate(
+
+        Item = factor(
+
+          Item,
+
+          levels = rev(c(
+
+            "Number_at_risk",
+
+            "Treatment_events",
+
+            "Competing_deaths",
+
+            "Right_censored"
+          )),
+
+          labels = rev(c(
+
+            "Number at risk",
+
+            "Treatment events",
+
+            "Competing deaths",
+
+            "Right censored"
+          ))
+        ),
+
+        Label = format(
+
+          N,
+
+          big.mark = ",",
+
+          scientific = FALSE,
+
+          trim = TRUE
+        )
+      )
+
+    # --------------------------------------------------------
+    # 4. Draw risk table
+    # --------------------------------------------------------
+
+    p_risk <- ggplot2::ggplot(
+
+      risk_table,
+
+      ggplot2::aes(
+
+        x = Months,
+
+        y = Item,
+
+        label = Label,
+
+        color = Item
+      )
+
+    ) +
+
+      ggplot2::geom_text(
+        size = 3.5
+      ) +
+
+      common_x +
+
+      ggplot2::scale_color_manual(
+
+        values = c(
+
+          "Number at risk" = "black",
+
+          "Treatment events" = "#3979A8",
+
+          "Competing deaths" = "#DD4B39",
+
+          "Right censored" = "grey40"
+        )
+      ) +
+
+      ggplot2::labs(
+
+        title = "Number at risk and cumulative event counts",
+
+        x = NULL,
+
+        y = NULL
+      ) +
+
+      ggplot2::theme_classic(
+        base_size = 11
+      ) +
+
+      ggplot2::theme(
+
+        legend.position = "none",
+
+        axis.line = ggplot2::element_blank(),
+
+        axis.ticks = ggplot2::element_blank(),
+
+        axis.text.x = ggplot2::element_blank(),
+
+        axis.text.y =
+          ggplot2::element_text(
+            color = "black"
+          ),
+
+        plot.title =
+          ggplot2::element_text(
+
+            size = 11,
+
+            face = "bold"
+          )
+      )
+
+    # --------------------------------------------------------
+    # 5. Combine plots with aligned horizontal axes
+    # --------------------------------------------------------
+
+    patchwork::wrap_plots(
+
+      p_cif,
+
+      p_risk,
+
+      ncol = 1,
+
+      heights = c(3.5, 1.3)
+    )
+
   }, res = 120)
+
+
+# ============================================================
+# Observed event counts at competing-risk analysis horizons
+# ============================================================
+
+summarize_CGP_cr_followup <- function(
+    data,
+    months = c(0, 3, 6, 9, 12, 15, 18, 21, 24)
+) {
+
+  d <- data %>%
+    dplyr::filter(
+      cr_valid %in% TRUE
+    )
+
+  times <- months * 365.25 / 12
+
+  result <- dplyr::bind_rows(
+
+    lapply(seq_along(times), function(i) {
+
+      t <- times[i]
+
+      n_treatment <- sum(
+        d$cr_time <= t &
+          d$cr_status == 1L
+      )
+
+      n_death <- sum(
+        d$cr_time <= t &
+          d$cr_status == 2L
+      )
+
+      n_censored <- sum(
+        d$cr_time <= t &
+          d$cr_status == 0L
+      )
+
+      n_event_free <- sum(
+        d$cr_time > t
+      )
+
+      n_at_risk <- sum(
+        d$cr_time >= t
+      )
+
+      data.frame(
+
+        Months = months[i],
+
+        Initial_N = nrow(d),
+
+        Number_at_risk = n_at_risk,
+
+        Treatment_events = n_treatment,
+
+        Competing_deaths = n_death,
+
+        Right_censored = n_censored,
+
+        Event_free_observed = n_event_free,
+
+        Crude_treatment_pct = if (nrow(d) > 0) {
+          100 * n_treatment / nrow(d)
+        } else {
+          NA_real_
+        }
+      )
+    })
+  )
+
+  # Internal consistency check
+
+  stopifnot(
+
+    all(
+
+      result$Initial_N ==
+
+        result$Treatment_events +
+
+        result$Competing_deaths +
+
+        result$Right_censored +
+
+        result$Event_free_observed
+    )
+  )
+
+  return(result)
+}
 

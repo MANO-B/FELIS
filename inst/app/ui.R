@@ -1,3 +1,16 @@
+settings_card <- function(title, description, ...) {
+  column(
+    width = 12,
+    class = "col-lg-6",
+    div(
+      class = "settings-card",
+      h4(title),
+      if (!is.null(description)) p(class = "settings-description", description),
+      ...
+    )
+  )
+}
+
 # Define UI for application that draws a histogram
 ui <- dashboardPage(
   skin = "black",
@@ -63,7 +76,7 @@ ui <- dashboardPage(
                p("Survival analysis"),
 
                menuSubItem(
-                 "Summary",
+                 "Recommended therapy (competing risks)",
                  tabName = "Survival_CGP_summary",
                  icon = icon("angle-right")
                ),
@@ -327,458 +340,406 @@ ui <- dashboardPage(
     });
     ")),
     tabItems(
-      tabItem(tabName = "Setting",
-              hr(),
-              fluidRow(
-                column(6,
-                       fluidRow(box(
-                         title = "How to use",
-                         status = "primary",
-                         solidHeader = TRUE,
-                         collapsible = TRUE,
-                         collapsed = TRUE,
-                         width = 6,
-
-                         tags$h5("解析対象の症例・遺伝子を選択します"),
-                         tags$ul(
-                           tags$li("必要があれば設定をデフォルトから変更します"),
-                           tags$li("フィルタリング後にResultsのタブを選択し、解析結果を閲覧します")
-                         )
-                       )),
-                       br(),
-                       conditionalPanel(
-                         condition = sprintf("input.new_analysis == 'Yes, input new csv files' && %s", tolower(!CCAT_FLAG)),
-                           div(
-                           strong("Required: C-CAT data files (zipped files are acceptable)"),
-                           actionButton("help_ccat", "",
-                                        icon = icon("question-circle"),
-                                        class = "help-icon",
-                                        style = "border: none; background: transparent;"),
-                           bsPopover("help_ccat",
-                                     title = "C-CAT データファイルについて",
-                                     content = "C-CAT（がんゲノム情報管理センター）から提供されるデータファイルをアップロードしてください。ZIPファイル形式でも対応しています。",
-                                     placement = "bottom",
-                                     trigger = "hover")
-                         ),
-                         fileInput(
-                           inputId = "clinical_files",
-                           label = div("Choose case CSV Files",
-                                       actionButton("help_clinical_files", "",
-                                                    icon = icon("question-circle"),
-                                                    class = "help-icon",
-                                                    style = "border: none; background: transparent;")
-                           ),
-                           multiple = TRUE
-                         ),
-                         bsPopover("help_clinical_files",
-                                   title = "症例CSVファイル",
-                                   content = "患者の臨床情報が含まれるCSVファイルを選択してください。複数ファイルの選択が可能です。ファイル形式：CSV、文字エンコーディング：UTF-8推奨",
-                                   placement = "bottom",
-                                   trigger = "hover"),
-                         fileInput(
-                           inputId = "report_files",
-                           label = div("Choose report CSV Files",
-                                       actionButton("help_report_files", "",
-                                                    icon = icon("question-circle"),
-                                                    class = "help-icon",
-                                                    style = "border: none; background: transparent;")
-                           ),
-                           multiple = TRUE
-                         ),
-                         bsPopover("help_report_files",
-                                   title = "レポートCSVファイル",
-                                   content = "解析レポートデータが含まれるCSVファイルを選択してください。症例データと対応するレポートファイルをアップロードしてください。",
-                                   placement = "top",
-                                   trigger = "hover"),
-                         br(),
-                         downloadButton('download_test_clinical_data', 'Download sample clinical data'),
-                         br(),
-                         br(),
-                         downloadButton('download_test_report_data', 'Download sample report data'),
-                         br(),
-                         hr()
-                       )
-                )
-              ),
-              fluidRow(
-                column(3,strong("Filter on histology"),
-                       hr(),
-                       htmlOutputWithPopover(
-                         "select_organ",
-                         "解析する腫瘍の部位",
-                         "OncoTree 1st levelで選択してください"
-                       ),
-                       htmlOutputWithPopover(
-                         "select_histology",
-                         "解析する腫瘍の詳細部位",
-                         "詳細なOncoTreeの組織型を選択してください"
-                       ),
-                       htmlOutputWithPopover(
-                         "select_minimum_pts",
-                         "解析する詳細な組織型の最小患者数",
-                         "この数値未満の組織型はOncoTree 1st levelに変換されます"
-                       ),
-                       htmlOutputWithPopover(
-                         "select_histology_detail",
-                         "詳細な組織型が不要な場合",
-                         "Yesの場合OncoTree level 1で解析"
-                       ),
-                       br(),
-                       hr(),
-                       conditionalPanel(
-                         condition = sprintf(tolower(!CCAT_FLAG)),
-                         box(
-                           title = "File import",
-                           status = "primary",
-                           solidHeader = TRUE,
-                           collapsible = TRUE,
-                           collapsed = TRUE,
-                           width = 6,
-
-                           tags$h5("解析対象の症例・遺伝子変異リストをインポートします"),
-                           tags$ul(
-                             tags$li("Analyze with new dataset をNoにすると全症例、または前回解析症例があれば取り込まれます"),
-                             tags$li("Yesにすると、アップロードしたCSVファイルをインポートします")
-                           )
-                         ),
-                         htmlOutputWithPopover(
-                           "select_new_analysis",
-                           "既存のデータか新規データかを選択して解析",
-                           "Yesの場合、ファイルをアップロードして解析します"
-                         )
-                       ),
-                       br()
-                ),
-                column(3,strong("Filters for clinical information"),
-                       hr(),
-                       htmlOutput("select_sex"),
-                       br(),
-                       htmlOutput("select_panel"),
-                       htmlOutput("select_age"),
-                       htmlOutputWithPopover(
-                         "select_mid_age",
-                         "年齢の閾値",
-                         "指定年齢以下とそれより高齢で2群に分けます"
-                       ),
-                       htmlOutput(""),
-                       htmlOutput("select_PS"),
-                       br(),
-                       htmlOutput("select_smoking"),
-                       br(),
-                       htmlOutputWithPopover(
-                         "select_year",
-                         "CGP検査の実施年",
-                         "2019年と直近は欠損値が多いです"
-                       ),
-                       htmlOutputWithPopover(
-                         "select_stage",
-                         "診断時のステージ情報",
-                         "2019-2021年は欠損値が多いです"
-                       ),
-                       br()
-                ),
-                column(3,strong("Filters on genes"),
-                       hr(),
-                       htmlOutputWithPopover(
-                         "select_TMB_threshold",
-                         "TMB highとする閾値",
-                         "TMBとICIの効果の関連の解析等に使用"
-                       ),
-                       htmlOutputWithPopover(
-                         "select_gene",
-                         "注目する遺伝子セット",
-                         "優先的に自動解析対象となる遺伝子"
-                       ),
-                       htmlOutputWithPopover(
-                         "select_gene_group_1",
-                         "上で選択した遺伝子をさらに群分け",
-                         "変異パターンごとの解析に使用"
-                       ),
-                       htmlOutput("select_gene_group_2"),
-                       htmlOutput("select_gene_group_analysis"),
-                       br(),
-                       br(),
-                       strong("For detailed study of mutations of a gene"),
-                       htmlOutputWithPopover(
-                         "select_special_gene",
-                         "変異体を詳細に解析したい遺伝子を選択",
-                         "Hotspotやドメインなどに注目した解析が可能"
-                       ),
-                       htmlOutputWithPopover(
-                         "select_special_gene_mutation_1",
-                         "まとめて解析したい変異を選択",
-                         "下で名称を指定"
-                       ),
-                       htmlOutput("select_special_gene_mutation_1_name"),
-                       htmlOutput("select_special_gene_mutation_2"),
-                       htmlOutput("select_special_gene_mutation_2_name"),
-                       htmlOutput("select_special_gene_annotation"),
-                       htmlOutput("select_special_gene_independent"),
-                       br()
-                ),
-                column(3,strong("Other Settings"),
-                       hr(),
-                       htmlOutputWithPopover(
-                         "select_gene_no",
-                         "自動解析する頻度の高い遺伝子数を指定",
-                         "生存期間解析等で使用"
-                       ),
-                       htmlOutput(""),
-                       htmlOutputWithPopover(
-                         "select_patho",
-                         "解析対象とする病的意義を指定",
-                         "CKDB evidence level Fをoncogenicと定義"
-                       ),
-                       htmlOutput("select_T_N"),
-                       htmlOutput("select_fusion"),
-                       htmlOutput("select_amplification"),
-                       htmlOutputWithPopover(
-                         "select_clustering",
-                         "遺伝子変異に基づくクラスタリング解析の設定",
-                         "C-CAT全症例での処理済みデータを使用可能。選択した症例で再計算は可能ですが時間がかかります"
-                       ),
-                       htmlOutputWithPopover(
-                         "select_evidence_level",
-                         "CGP benefit analysisにおける治療到達に関係すると考えるエビデンスレベル",
-                         "A&BあるいはA&B&Cが通常と思います"
-                       )
-
-                ),
-              ),
-              hr(),
-              h5("Figures in results are downloadable as png files."),
-              h6("FELIS; Functions Especially for LIquid and Solid tumor clinical sequencing."),
-              a(href="https://github.com/MANO-B/FELIS",h6("https://github.com/MANO-B/FELIS")),
-              hr(),
-              br(),
-              br(),
-              h4(""),
-              fluidRow(box(
-                title = "The following settings are for advanced analysis only",
-                status = "primary",
-                solidHeader = TRUE,
-                collapsible = TRUE,
-                collapsed = TRUE,
-                width = 6,
-
-                tags$h5(""),
-                tags$ul(
-                  tags$li("動作はしますが、とくに変更は不要です")
-                )
-              )),
-              hr(),
-              br(),
-              fluidRow(
-                column(3,
-                       br(),
-                       htmlOutputWithPopover(
-                         "select_histology_group_1",
-                         "組織型をまとめて一つの腫瘍としたい場合",
-                         "まとめたい組織型を選択し、名称をつけます"
-                       ),
-                       htmlOutput("select_histology_group_1_name"),
-                       htmlOutput("select_histology_group_2"),
-                       htmlOutput("select_histology_group_2_name"),
-                       htmlOutput("select_histology_group_3"),
-                       htmlOutput("select_histology_group_3_name"),
-                       htmlOutput("select_histology_group_4"),
-                       htmlOutput("select_histology_group_4_name"),
-                       br()
-                ),
+      tabItem(
+        tabName = "Setting",
+        div(
+          class = "felis-settings",
+          tags$style(HTML("
+            .felis-settings .settings-intro {
+              background: #eaf4f7;
+              border: 1px solid #c9dfe6;
+              border-radius: 6px;
+              padding: 18px 22px;
+              margin-bottom: 20px;
+            }
+            .felis-settings .settings-intro h2 { margin: 0 0 8px; }
+            .felis-settings .settings-intro p:last-child { margin-bottom: 0; }
+            .felis-settings .settings-section { margin: 8px 0 14px; }
+            .felis-settings .settings-card {
+              background: #fff;
+              border: 1px solid #dbe3e8;
+              border-radius: 6px;
+              padding: 16px 18px;
+              margin-bottom: 20px;
+            }
+            .felis-settings .settings-card h4 { margin-top: 0; }
+            .felis-settings .settings-card .settings-subheading { margin-top: 18px; }
+            .felis-settings .settings-description {
+              color: #405461;
+              margin-bottom: 14px;
+            }
+          ")),
+          div(
+            class = "settings-intro",
+            h2("Analysis settings"),
+            if (CCAT_FLAG) {
+              p("C-CAT環境では、サーバー上の前処理済み全症例データから解析を始めます。")
+            } else {
+              p("ローカルでは、既存のデータを使うか、File importで症例・レポートファイルを選択します。")
+            },
+            p("まず全体を確認する場合は、初期設定のまま Case summary を開きます。対象を絞る場合は、下の条件を選んでから結果を確認してください。"),
+            actionButton(
+              "settings_open_case_summary",
+              "Open Case summary",
+              icon = icon("arrow-right"),
+              class = "btn-primary"
+            )
+          ),
+          if (!CCAT_FLAG) {
+            fluidRow(
+              settings_card(
+                "Local data",
+                NULL,
                 conditionalPanel(
                   condition = sprintf(tolower(!CCAT_FLAG)),
-                  column(3,
-                       strong("Option files"),
-                       hr(),
-                       fileInput(inputId = "ID_histology",
-                                 label = "Correspondence table between ID and histology (CSV)",
-                                 multiple = TRUE,
-                                 accept = c(
-                                   "text/csv",
-                                   "text/comma-separated-values,text/plain",
-                                   ".csv")
-                       ),
-                       "Specify the ID of the patient whose diagnosis you want to correct and the modified histology.",
-                       br(),
-                       br(),
-                       downloadButton('download_ID_histology', 'Download CSV file template'),
-                       br(),
-                       br(),
-                       hr(),
-                       fileInput(inputId = "ID_drug",
-                                 label = "Correspondence table between ID and drug information (CSV)",
-                                 multiple = TRUE,
-                                 accept = c(
-                                   "text/csv",
-                                   "text/comma-separated-values,text/plain",
-                                   ".csv")
-                       ),
-                       "To analyze only the drug after curation",
-                       br(),
-                       br(),
-                       downloadButton('download_ID_drug_pre_CGP', 'Download CSV template (before CGP)'),
-                       br(),
-                       br(),
-                       downloadButton('download_ID_drug_post_CGP', 'Download CSV template (after CGP)'),
-                       br(),
-                       br(),
-                       hr(),
-                       fileInput(inputId = "drug_rename",
-                                 label = "Correspondence table for drug renaming (CSV)",
-                                 multiple = TRUE,
-                                 accept = c(
-                                   "text/csv",
-                                   "text/comma-separated-values,text/plain",
-                                   ".csv")
-                       ),
-                       "To analyze similar drugs together by renaming the drugs",
-                       br(),
-                       "Reclassified as molecular targeted therapies, immune checkpoint inhibitors, etc.",
-                       br(),
-                       "Drugs are listed in ABC order, separated by commas",
-                       br(),
-                       br(),
-                       downloadButton('download_drug_rename', 'Download CSV template'),
-                       br(),
-                       br(),
-                       fileInput(inputId = "drug_combination_rename",
-                                 label = "Correspondence table for drug combination renaming (CSV)",
-                                 multiple = TRUE,
-                                 accept = c(
-                                   "text/csv",
-                                   "text/comma-separated-values,text/plain",
-                                   ".csv")
-                       ),
-                       "To rename drug combinations to groups",
-                       br(),
-                       "Reclassified as molecular targeted therapies, immune checkpoint inhibitors, etc.",
-                       br(),
-                       "Drugs are listed in ABC order, separated by commas",
-                       br(),
-                       br(),
-                       downloadButton('download_drug_combination_rename', 'Download CSV template'),
-                       br(),
-                       br()
+                  box(
+                    title = "File import",
+                    status = "primary",
+                    solidHeader = TRUE,
+                    collapsible = TRUE,
+                    collapsed = TRUE,
+                    width = 6,
+
+                    tags$h5("解析対象の症例・遺伝子変異リストをインポートします"),
+                    tags$ul(
+                      tags$li("Analyze with new dataset をNoにすると全症例、または前回解析症例があれば取り込まれます"),
+                      tags$li("Yesにすると、アップロードしたCSVファイルをインポートします")
+                    )
+                  ),
+                  htmlOutputWithPopover(
+                    "select_new_analysis",
+                    "既存のデータか新規データかを選択して解析",
+                    "Yesの場合、ファイルをアップロードして解析します"
                   )
                 ),
                 conditionalPanel(
-                  condition = sprintf(tolower(!CCAT_FLAG)),
-                  column(3,
-                       strong("Option files"),
-                       hr(),
-                       fileInput(inputId = "mutation_rename",
-                                 label = "Correspondence table for mutation renaming (CSV)",
-                                 multiple = TRUE,
-                                 accept = c(
-                                   "text/csv",
-                                   "text/comma-separated-values,text/plain",
-                                   ".csv")
-                       ),
-                       "To analyze similar mutations together by renaming mutations",
-                       br(),
-                       "Reclassified as Exon 19 mutation, Exon 20 mutation, gene amplification, etc.",
-                       br(),
-                       "'Other' if there is an unspecified mutation in the designated gene",
-                       br(),
-                       br(),
-                       downloadButton('download_mutation_rename', 'Download CSV template'),
-                       br(),
-                       br(),
-                       hr(),
-                       fileInput(inputId = "reaanotation",
-                                 label = "Correspondence table for mutation reannotation (CSV)",
-                                 multiple = TRUE,
-                                 accept = c(
-                                   "text/csv",
-                                   "text/comma-separated-values,text/plain",
-                                   ".csv")
-                       ),
-                       "To reannotate variants",
-                       br(),
-                       "F: pathogenic variants, G: neutral variants",
-                       br(),
-                       br(),
-                       downloadButton('download_reannotation', 'Download CSV template'),
-                       br(),
-                       br(),
-                       hr(),
-                       fileInput(inputId = "histology_rename",
-                                 label = "Correspondence table of histological type renaming (CSV)",
-                                 multiple = TRUE,
-                                 accept = c(
-                                   "text/csv",
-                                   "text/comma-separated-values,text/plain",
-                                   ".csv")
-                       ),
-                       "To analyze similar tissue types together by renaming them",
-                       br(),
-                       "Reclassified as differentiated gastric cancer, undifferentiated gastric cancer, etc.",
-                       br(),
-                       br(),
-                       downloadButton('download_histology_rename', 'Download CSV template'),
-                       br(),
-                       br(),
-                       hr(),
-                       fileInput(inputId = "regimen_rename",
-                                 label = "Correspondence table for drug renaming based on regimen (CSV)",
-                                 multiple = TRUE,
-                                 accept = c(
-                                   "text/csv",
-                                   "text/comma-separated-values,text/plain",
-                                   ".csv")
-                       ),
-                       "Provide the drug name if the drug name is unknown and the regimen is known.",
-                       br(),
-                       "Conversion from MAP therapy to 'Cisplatin,Doxorubicin,Methotrexate'",
-                       br(),
-                       br(),
-                       downloadButton('download_regimen_rename', 'Download CSV template'),
-                       br(),
-                       br()
-                  )
-                ),
-                column(3,
-                       strong("Analysis setting"),
-                       hr(),
-                       htmlOutputWithPopover(
-                         "select_eps",
-                         "UMAPクラスタリングの設定",
-                         "EPSが大きい場合、再計算時のクラスタ数が減少します"
-                       ),
-                       htmlOutputWithPopover(
-                         "select_RMST_CGP",
-                         "CGP検査後の生存期間解析の設定",
-                         "Restricted mean survival timeの測定日を設定"
-                       ),
-                       htmlOutputWithPopover(
-                         "select_RMST_CTx",
-                         "Risk-set adjustmentでの全生存期間解析の設定",
-                         "Restricted mean survival timeの測定日を設定"
-                       ),
-                       htmlOutputWithPopover(
-                         "select_RMST_drug",
-                         "投薬開始後の治療継続期間解析の設定",
-                         "Restricted mean survival timeの測定日を設定"
-                       ),
-                       htmlOutput("select_MSI"),
-                       htmlOutput("select_MMR"),
-                       htmlOutput("select_HER2"),
-                       htmlOutput("select_PD_L1"),
-                       htmlOutput("select_AE_analysis"),
-                       htmlOutput("select_machine_learning"),
-                       htmlOutput("select_importance"),
-                       htmlOutput("select_drug_volcano"),
-                       htmlOutput("select_volcano_pathology"),
-                       # htmlOutputWithPopover(
-                       #   "select_URL",
-                       #   "同意撤回されたIDを記載したリストのURL",
-                       #   "1列のcsvファイルとしてダウンロード"
-                       # ),
-                       h6("If you select No, csv files may not be necessary."),
-                       htmlOutput("select_intermediate_file"),
-                       h6("If you select Yes, faster when performing the same analysis repeatedly.")
+                  condition = sprintf("input.new_analysis == 'Yes, input new csv files' && %s", tolower(!CCAT_FLAG)),
+                  div(
+                    strong("Required: C-CAT data files (zipped files are acceptable)"),
+                    actionButton("help_ccat", "",
+                                 icon = icon("question-circle"),
+                                 class = "help-icon",
+                                 style = "border: none; background: transparent;"),
+                    bsPopover("help_ccat",
+                              title = "C-CAT データファイルについて",
+                              content = "C-CAT（がんゲノム情報管理センター）から提供されるデータファイルをアップロードしてください。ZIPファイル形式でも対応しています。",
+                              placement = "bottom",
+                              trigger = "hover")
+                  ),
+                  fileInput(
+                    inputId = "clinical_files",
+                    label = div("Choose case CSV Files",
+                                actionButton("help_clinical_files", "",
+                                             icon = icon("question-circle"),
+                                             class = "help-icon",
+                                             style = "border: none; background: transparent;")
+                    ),
+                    multiple = TRUE
+                  ),
+                  bsPopover("help_clinical_files",
+                            title = "症例CSVファイル",
+                            content = "患者の臨床情報が含まれるCSVファイルを選択してください。複数ファイルの選択が可能です。ファイル形式：CSV、文字エンコーディング：UTF-8推奨",
+                            placement = "bottom",
+                            trigger = "hover"),
+                  fileInput(
+                    inputId = "report_files",
+                    label = div("Choose report CSV Files",
+                                actionButton("help_report_files", "",
+                                             icon = icon("question-circle"),
+                                             class = "help-icon",
+                                             style = "border: none; background: transparent;")
+                    ),
+                    multiple = TRUE
+                  ),
+                  bsPopover("help_report_files",
+                            title = "レポートCSVファイル",
+                            content = "解析レポートデータが含まれるCSVファイルを選択してください。症例データと対応するレポートファイルをアップロードしてください。",
+                            placement = "top",
+                            trigger = "hover"),
+                  br(),
+                  downloadButton('download_test_clinical_data', 'Download sample clinical data'),
+                  br(),
+                  br(),
+                  downloadButton('download_test_report_data', 'Download sample report data'),
+                  br(),
+                  hr()
                 )
               )
+            )
+          },
+          h3(class = "settings-section", "1. Define the cohort"),
+          fluidRow(
+            settings_card(
+              "Cancer type and histology",
+              "OncoTreeの臓器グループを選ぶと、対応する詳細組織型が表示されます。臓器・組織型は、選択を空にするとその項目で絞り込みません。",
+              htmlOutput("select_organ"),
+              htmlOutput("select_histology")
+            ),
+            settings_card(
+              "Clinical filters",
+              "性別、年齢、パネル、C-CAT登録年、診断時ステージなどで対象症例を絞り込みます。",
+              fluidRow(
+                column(6, htmlOutput("select_sex"), htmlOutput("select_panel")),
+                column(6, htmlOutput("select_year"), htmlOutput("select_stage"))
+              ),
+              htmlOutput("select_age"),
+              fluidRow(
+                column(6, htmlOutput("select_PS")),
+                column(6, htmlOutput("select_smoking"))
+              ),
+              p(
+                class = "settings-description",
+                "「Unknown」と登録された症例を含めたい場合は、該当項目の「Unknown」を選択したままにします。"
+              )
+            )
+          ),
+          h3(class = "settings-section", "2. Set optional analysis preferences"),
+          fluidRow(
+            settings_card(
+              "Genes and case selection",
+              "注目遺伝子はOncoprintなどの結果で優先されます。変異の有無で症例を絞るには、遺伝子セットと症例選択の条件を指定します。",
+              htmlOutput("select_gene"),
+              htmlOutput("select_gene_group_1"),
+              htmlOutput("select_gene_group_2"),
+              htmlOutput("select_gene_group_analysis"),
+              h4(class = "settings-subheading", "Variant groups within one gene"),
+              p(
+                class = "settings-description",
+                "遺伝子を1つ選び、同じホットスポットやドメインなど、まとめて解析する変異を指定します。"
+              ),
+              htmlOutput("select_special_gene"),
+              htmlOutput("select_special_gene_mutation_1"),
+              htmlOutput("select_special_gene_mutation_1_name"),
+              htmlOutput("select_special_gene_mutation_2"),
+              htmlOutput("select_special_gene_mutation_2_name"),
+              htmlOutput("select_special_gene_annotation"),
+              htmlOutput("select_special_gene_independent")
+            ),
+            settings_card(
+              "Grouping and variant interpretation",
+              "結果に表示する組織型の粒度や年齢群、解析対象とする変異の種類を設定します。",
+              htmlOutput("select_histology_detail"),
+              htmlOutput("select_minimum_pts"),
+              p(
+                class = "settings-description",
+                "詳細組織型を使う場合、指定した最小症例数に満たない組織型は、対応するOncoTree臓器グループにまとめられます。"
+              ),
+              htmlOutput("select_mid_age"),
+              p(
+                class = "settings-description",
+                "ここで指定する年齢は群分けの境界です。対象年齢を絞り込む場合は、Clinical filtersの年齢範囲を変更します。"
+              ),
+              htmlOutput("select_TMB_threshold"),
+              htmlOutput("select_patho"),
+              htmlOutput("select_T_N"),
+              htmlOutput("select_fusion"),
+              htmlOutput("select_amplification")
+            )
+          ),
+          p("設定後は、サイドバーの Results から目的の結果タブを開きます。対象症例の確認には Case summary を使います。"),
+          h3(class = "settings-section", "Advanced settings"),
+          fluidRow(
+            settings_card(
+              "Custom histology groups",
+              "詳細組織型を使う場合、ひとまとめにする組織型を選び、結果に表示するグループ名を指定します。",
+              htmlOutput("select_histology_group_1"),
+              htmlOutput("select_histology_group_1_name"),
+              htmlOutput("select_histology_group_2"),
+              htmlOutput("select_histology_group_2_name"),
+              htmlOutput("select_histology_group_3"),
+              htmlOutput("select_histology_group_3_name"),
+              htmlOutput("select_histology_group_4"),
+              htmlOutput("select_histology_group_4_name")
+            ),
+            settings_card(
+              "Automatic analyses",
+              "自動解析する遺伝子数、クラスタリングの対象集団、CGP benefit analysisで使うエビデンスレベルを設定します。",
+              htmlOutput("select_gene_no"),
+              htmlOutput("select_clustering"),
+              htmlOutput("select_eps"),
+              htmlOutput("select_evidence_level"),
+              htmlOutput("select_intermediate_file")
+            )
+          ),
+          fluidRow(
+            settings_card(
+              "Survival and biomarkers",
+              "制限平均生存時間（RMST）の評価時点と、追加解析するバイオマーカーを指定します。",
+              htmlOutput("select_RMST_CGP"),
+              htmlOutput("select_RMST_CTx"),
+              htmlOutput("select_RMST_drug"),
+              htmlOutput("select_MSI"),
+              htmlOutput("select_MMR"),
+              htmlOutput("select_HER2"),
+              htmlOutput("select_PD_L1")
+            ),
+            settings_card(
+              "Treatment and prediction analyses",
+              "追加の治療関連解析や、CGPの治療到達予測に使う機械学習の設定を変更します。",
+              htmlOutput("select_AE_analysis"),
+              htmlOutput("select_machine_learning"),
+              htmlOutput("select_importance"),
+              htmlOutput("select_drug_volcano"),
+              htmlOutput("select_volcano_pathology")
+            )
+          ),
+          if (!CCAT_FLAG) {
+            fluidRow(
+              conditionalPanel(
+                condition = sprintf(tolower(!CCAT_FLAG)),
+                column(3,
+                     strong("Option files"),
+                     hr(),
+                     fileInput(inputId = "ID_histology",
+                               label = "Correspondence table between ID and histology (CSV)",
+                               multiple = TRUE,
+                               accept = c(
+                                 "text/csv",
+                                 "text/comma-separated-values,text/plain",
+                                 ".csv")
+                     ),
+                     "Specify the ID of the patient whose diagnosis you want to correct and the modified histology.",
+                     br(),
+                     br(),
+                     downloadButton('download_ID_histology', 'Download CSV file template'),
+                     br(),
+                     br(),
+                     hr(),
+                     fileInput(inputId = "ID_drug",
+                               label = "Correspondence table between ID and drug information (CSV)",
+                               multiple = TRUE,
+                               accept = c(
+                                 "text/csv",
+                                 "text/comma-separated-values,text/plain",
+                                 ".csv")
+                     ),
+                     "To analyze only the drug after curation",
+                     br(),
+                     br(),
+                     downloadButton('download_ID_drug_pre_CGP', 'Download CSV template (before CGP)'),
+                     br(),
+                     br(),
+                     downloadButton('download_ID_drug_post_CGP', 'Download CSV template (after CGP)'),
+                     br(),
+                     br(),
+                     hr(),
+                     fileInput(inputId = "drug_rename",
+                               label = "Correspondence table for drug renaming (CSV)",
+                               multiple = TRUE,
+                               accept = c(
+                                 "text/csv",
+                                 "text/comma-separated-values,text/plain",
+                                 ".csv")
+                     ),
+                     "To analyze similar drugs together by renaming the drugs",
+                     br(),
+                     "Reclassified as molecular targeted therapies, immune checkpoint inhibitors, etc.",
+                     br(),
+                     "Drugs are listed in ABC order, separated by commas",
+                     br(),
+                     br(),
+                     downloadButton('download_drug_rename', 'Download CSV template'),
+                     br(),
+                     br(),
+                     fileInput(inputId = "drug_combination_rename",
+                               label = "Correspondence table for drug combination renaming (CSV)",
+                               multiple = TRUE,
+                               accept = c(
+                                 "text/csv",
+                                 "text/comma-separated-values,text/plain",
+                                 ".csv")
+                     ),
+                     "To rename drug combinations to groups",
+                     br(),
+                     "Reclassified as molecular targeted therapies, immune checkpoint inhibitors, etc.",
+                     br(),
+                     "Drugs are listed in ABC order, separated by commas",
+                     br(),
+                     br(),
+                     downloadButton('download_drug_combination_rename', 'Download CSV template'),
+                     br(),
+                     br()
+                )
+              ),
+              conditionalPanel(
+                condition = sprintf(tolower(!CCAT_FLAG)),
+                column(3,
+                     strong("Option files"),
+                     hr(),
+                     fileInput(inputId = "mutation_rename",
+                               label = "Correspondence table for mutation renaming (CSV)",
+                               multiple = TRUE,
+                               accept = c(
+                                 "text/csv",
+                                 "text/comma-separated-values,text/plain",
+                                 ".csv")
+                     ),
+                     "To analyze similar mutations together by renaming mutations",
+                     br(),
+                     "Reclassified as Exon 19 mutation, Exon 20 mutation, gene amplification, etc.",
+                     br(),
+                     "'Other' if there is an unspecified mutation in the designated gene",
+                     br(),
+                     br(),
+                     downloadButton('download_mutation_rename', 'Download CSV template'),
+                     br(),
+                     br(),
+                     hr(),
+                     fileInput(inputId = "reaanotation",
+                               label = "Correspondence table for mutation reannotation (CSV)",
+                               multiple = TRUE,
+                               accept = c(
+                                 "text/csv",
+                                 "text/comma-separated-values,text/plain",
+                                 ".csv")
+                     ),
+                     "To reannotate variants",
+                     br(),
+                     "F: pathogenic variants, G: neutral variants",
+                     br(),
+                     br(),
+                     downloadButton('download_reannotation', 'Download CSV template'),
+                     br(),
+                     br(),
+                     hr(),
+                     fileInput(inputId = "histology_rename",
+                               label = "Correspondence table of histological type renaming (CSV)",
+                               multiple = TRUE,
+                               accept = c(
+                                 "text/csv",
+                                 "text/comma-separated-values,text/plain",
+                                 ".csv")
+                     ),
+                     "To analyze similar tissue types together by renaming them",
+                     br(),
+                     "Reclassified as differentiated gastric cancer, undifferentiated gastric cancer, etc.",
+                     br(),
+                     br(),
+                     downloadButton('download_histology_rename', 'Download CSV template'),
+                     br(),
+                     br(),
+                     hr(),
+                     fileInput(inputId = "regimen_rename",
+                               label = "Correspondence table for drug renaming based on regimen (CSV)",
+                               multiple = TRUE,
+                               accept = c(
+                                 "text/csv",
+                                 "text/comma-separated-values,text/plain",
+                                 ".csv")
+                     ),
+                     "Provide the drug name if the drug name is unknown and the regimen is known.",
+                     br(),
+                     "Conversion from MAP therapy to 'Cisplatin,Doxorubicin,Methotrexate'",
+                     br(),
+                     br(),
+                     downloadButton('download_regimen_rename', 'Download CSV template'),
+                     br(),
+                     br()
+                )
+              )
+            )
+          }
+        )
       ),
       tabItem(tabName = "Summarizedbymutationpattern",
               fluidRow(
@@ -943,15 +904,15 @@ ui <- dashboardPage(
 
         hr(),
 
-        h4("4. Cumulative incidence curves"),
+        h4("4. Cumulative incidence curves and numbers at risk"),
 
         plotOutput(
 
           "figure_CGP_survival_summary_CIF",
 
-          height = "450px",
+          height = "650px",
 
-          width = "800px"
+          width = "1000px"
         ),
 
         hr()
@@ -1131,7 +1092,7 @@ ui <- dashboardPage(
               ),
               hr(),
               h5(paste0("If there are too many histology subtypes, multivariable analysis may fail.\n",
-                        "Go to Settings and set: “Analyze without detailed histology” → “Yes, use OncoTree 1st level”.")),
+                        "In Settings, select “OncoTree organ group” under “Histology grouping in results”.")),
               gt_output('figure_survival_CGP_5_1'),
               hr(),
               h6("Table. Univariable and multiple variable regression analysis were performed with gtsummary package for R. Factors in the multivariable analysis were selected by variable decreasing method based on the Akaike information criterion with stat package for R. Variables with variance inflation factor > 10 were excluded to eliminate multicollinearity.")

@@ -83,16 +83,24 @@ output$select_drug_group_4_name = renderUI({
 })
 
 output$select_organ = renderUI({
-  pickerInput("organ", "Filter by organ",
-              choices = sort(unique(Data_case_raw()$症例.基本情報.がん種.OncoTree.LEVEL1.)),
-              options = list(`actions-box` = TRUE, `live-search`=TRUE),
-              selected = sort(unique(Data_case_raw()$症例.基本情報.がん種.OncoTree.LEVEL1.)), multiple = TRUE)
+  organs <- sort(unique(Data_case_raw()$症例.基本情報.がん種.OncoTree.LEVEL1.))
+  pickerInput(
+    "organ", "Organ group (OncoTree level 1)",
+    choices = organs, selected = organs, multiple = TRUE,
+    options = list(`actions-box` = TRUE, `live-search` = TRUE, `selected-text-format` = "count > 3")
+  )
 })
 output$select_histology = renderUI({
-  pickerInput("histology", "Filter by histology",
-              choices = sort(unique((Data_case_raw() %>% filter(症例.基本情報.がん種.OncoTree.LEVEL1. %in% input$organ))$症例.基本情報.がん種.OncoTree..名称.)),
-              options = list(`actions-box` = TRUE, `live-search`=TRUE),
-              selected = sort(unique((Data_case_raw() %>% filter(症例.基本情報.がん種.OncoTree.LEVEL1. %in% input$organ))$症例.基本情報.がん種.OncoTree..名称.)), multiple = TRUE)
+  cases <- Data_case_raw()
+  if (length(input$organ) > 0L) {
+    cases <- dplyr::filter(cases, 症例.基本情報.がん種.OncoTree.LEVEL1. %in% input$organ)
+  }
+  histologies <- sort(unique(cases$症例.基本情報.がん種.OncoTree..名称.))
+  pickerInput(
+    "histology", "Detailed histology",
+    choices = histologies, selected = histologies, multiple = TRUE,
+    options = list(`actions-box` = TRUE, `live-search` = TRUE, `selected-text-format` = "count > 3")
+  )
 })
 output$select_histology_group_1 = renderUI({
   req(input$histology)
@@ -176,7 +184,7 @@ output$select_panel = renderUI({
               selected = sort(unique(Data_case_raw()$症例.検体情報.パネル.名称.)), multiple = TRUE)
 })
 output$select_year = renderUI({
-  pickerInput("year", "Filter by test-year",
+  pickerInput("year", "C-CAT registration year",
               choices = sort(unique(as.POSIXlt(as.Date(Data_case_raw()$症例.管理情報.登録日))$year + 1900)),
               selected = sort(unique(as.POSIXlt(as.Date(Data_case_raw()$症例.管理情報.登録日))$year + 1900)), multiple = TRUE)
 })
@@ -274,7 +282,7 @@ output$select_age = renderUI({
 })
 output$select_mid_age = renderUI({
   tmp = Data_case_raw() %>% dplyr::distinct(C.CAT調査結果.基本項目.ハッシュID, 症例.基本情報.年齢)
-  sliderInput(inputId = "mid_age", label = "Threshold age for analysis",
+  sliderInput(inputId = "mid_age", label = "Age-group cutoff (years)",
               value = round(median(tmp$症例.基本情報.年齢, na.rm = TRUE) / 5, digits = 0) * 5,
               min = min(tmp$症例.基本情報.年齢, na.rm = TRUE),
               max = max(tmp$症例.基本情報.年齢, na.rm = TRUE),
@@ -535,9 +543,9 @@ output$select_intermediate_file = renderUI({
 })
 output$select_histology_detail = renderUI({
   radioButtons(
-    "histology_detail", "Analyze without detailed histology",
-    choices = c("Yes, use oncotree 1st level",
-                "No"),
+    "histology_detail", "Histology grouping in results",
+    choices = c("OncoTree organ group" = "Yes, use oncotree 1st level",
+                "Detailed histology" = "No"),
     selected = "Yes, use oncotree 1st level")
 })
 output$select_MSI = renderUI({

@@ -110,8 +110,11 @@ server <- function(input, output, session) {
   source_app("predict_nomogram.R")
   source_app("exit.R")
   source_app("memory.R")
+  observeEvent(input$settings_open_case_summary, {
+    updateTabItems(session, "tabs", selected = "Summarizedbymutationpattern")
+  })
   observeEvent(input$tabs, {
-    if (input$tabs == "Settings") {
+    if (input$tabs == "Setting") {
       analysis_env <- new.env()
       clear_reactive_data(OUTPUT_DATA)
       rm(analysis_env)
