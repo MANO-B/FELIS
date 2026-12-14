@@ -61,7 +61,16 @@ ui <- dashboardPage(
       menuItem("Survival after CGP", icon = icon("th"),
                hr(),
                p("Survival analysis"),
-               menuSubItem("Survival and clinical information", tabName = "SurvivalafterCGP", icon = icon("angle-right")),
+
+               menuSubItem(
+                 "Summary",
+                 tabName = "Survival_CGP_summary",
+                 icon = icon("angle-right")
+               ),
+
+               menuSubItem("Survival and clinical information",
+                           tabName = "SurvivalafterCGP",
+                           icon = icon("angle-right")),
                menuSubItem("Custom survival analysis", tabName = "SurvivalandtreatmentafterCGP", icon = icon("angle-right")),
                menuSubItem("Survival and mutations, forest plot", tabName = "SurvivalafterCGPandmutationsforestplot", icon = icon("angle-right")),
                menuSubItem("Hazard ratio", tabName = "HazardratioforsurvivalafterCGP_1", icon = icon("angle-right")),
@@ -925,6 +934,27 @@ ui <- dashboardPage(
               DT::dataTableOutput("table_drug_evidence_z"),
               DT::dataTableOutput("table_evidence"),
               h6("Figure. Level of evidence for targeted therapy for detected gene mutations. The highest level of evidence was extracted for each patient. Evidence levels of C-CAT are defined as A for biomarkers that predict a response to Japanese Pharmaceuticals and Medical Devices Agency (PMDA)– or FDA-approved therapies or are described in professional guidelines, B for biomarkers that predict a response based on well-powered studies with consensus of experts in the field, C for biomarkers that predict a response to therapies approved by the PMDA or FDA in another type of tumor or that predict a response based on clinical studies, D for biomarkers that predict a response based on case reports, E for biomarkers that show plausible therapeutic significance based on preclinical studies.")
+      ),
+      tabItem(
+
+        "Survival_CGP_summary",
+
+        uiOutput("CGP_survival_summary"),
+
+        hr(),
+
+        h4("4. Cumulative incidence curves"),
+
+        plotOutput(
+
+          "figure_CGP_survival_summary_CIF",
+
+          height = "450px",
+
+          width = "800px"
+        ),
+
+        hr()
       ),
       tabItem("SurvivalafterCGP",
               h5("Survival difference will be evaluated with restricted mean survival time in this section. Analysis with hazard ratio is also provided in 'Overall survival with risk-set adjustment' section (Survival analysis start date = CGP test date)."),

@@ -156,7 +156,8 @@ server <- function(input, output, session) {
       withProgress(message = "Data processing...", {
         CGP_benefit_analysis_logic()
       })
-    } else if (input$tabs %in% c("SurvivalafterCGP",
+    } else if (input$tabs %in% c("Survival_CGP_summary",
+                                 "SurvivalafterCGP",
                                  "SurvivalandtreatmentafterCGP",
                                  "SurvivalafterCGPandmutationsforestplot",
                                  "HazardratioforsurvivalafterCGP_1",
