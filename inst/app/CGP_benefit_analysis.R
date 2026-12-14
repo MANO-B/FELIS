@@ -1315,6 +1315,7 @@ CGP_benefit_analysis_logic <- function() {
         OUTPUT_DATA$CGP_cr_psa <- NULL
         OUTPUT_DATA$CGP_cr_ceac <- NULL
         OUTPUT_DATA$CGP_cr_psa_error <- NULL
+        OUTPUT_DATA$CGP_cr_pairwise_ceac <- NULL
 
         if (
           !is.null(OUTPUT_DATA$CGP_cr_dca) &&
@@ -1421,6 +1422,18 @@ CGP_benefit_analysis_logic <- function() {
 
             OUTPUT_DATA$CGP_cr_ceac <-
               psa_result$ceac
+
+            # Pairwise CEAC and WTP thresholds
+
+            OUTPUT_DATA$CGP_cr_pairwise_ceac <-
+              tryCatch(
+
+                calculate_cr_pairwise_ceac(
+                  psa_result$psa
+                ),
+
+                error = function(e) e
+              )
           }
         }
 
@@ -2816,6 +2829,57 @@ CGP_benefit_analysis_logic <- function() {
                       shiny::plotOutput(
                         "figure_CGP_cr_CEAC",
                         height = "550px"
+                      ),
+
+                      shiny::tags$hr(),
+
+                      shiny::tags$h5(
+                        "14.5.1. Pairwise cost-effectiveness thresholds"
+                      ),
+
+                      shiny::tags$p(
+                        paste(
+                          "Willingness-to-pay thresholds corresponding",
+                          "to 5%, 50%, and 95% probabilities of positive",
+                          "incremental net monetary benefit were",
+                          "estimated from the probabilistic simulations.",
+                          "These pairwise probabilities differ from",
+                          "the probabilities of being optimal among",
+                          "all competing strategies."
+                        )
+                      ),
+
+                      shiny::verbatimTextOutput(
+                        "CGP_cr_wtp_thresholds"
+                      ),
+
+                      shiny::tags$h5(
+                        "14.5.2. Pairwise cost-effectiveness acceptability curve"
+                      ),
+
+                      shiny::uiOutput(
+                        "CGP_cr_pairwise_comparison_select"
+                      ),
+
+                      shiny::plotOutput(
+                        "figure_CGP_cr_pairwise_CEAC",
+                        height = "500px"
+                      ),
+
+                      shiny::downloadButton(
+                        "download_CGP_cr_pairwise_CEAC",
+                        "Download pairwise CEAC (PDF)"
+                      ),
+
+                      shiny::tags$details(
+
+                        shiny::tags$summary(
+                          "Pairwise simulation diagnostics"
+                        ),
+
+                        shiny::verbatimTextOutput(
+                          "CGP_cr_pairwise_diagnostics"
+                        )
                       ),
 
                       shiny::tags$h5(
@@ -7523,6 +7587,26 @@ output$download_CGP_cr_supplementary_tables <-
           )
       }
 
+      pairwise <- OUTPUT_DATA$CGP_cr_pairwise_ceac
+
+      if (
+
+        !is.null(pairwise) &&
+
+        !inherits(pairwise, "error")
+
+      ) {
+
+        tables$Pairwise_WTP_thresholds <-
+          pairwise$thresholds
+
+        tables$Pairwise_CEAC <-
+          pairwise$ceac
+
+        tables$Pairwise_CEAC_diagnostics <-
+          pairwise$diagnostics
+      }
+
       tables <- Filter(
 
         function(x) {
@@ -7586,6 +7670,256 @@ output$download_CGP_cr_supplementary_tables <-
         ),
 
         root = tmp
+      )
+    }
+  )
+
+
+# ============================================================
+# WTP thresholds for pairwise cost-effectiveness
+# ============================================================
+
+output$CGP_cr_wtp_thresholds <-
+  shiny::renderPrint({
+
+    z <- OUTPUT_DATA$CGP_cr_pairwise_ceac
+
+    shiny::req(z)
+
+    if (inherits(z, "error")) {
+
+      cat(conditionMessage(z))
+
+    } else {
+
+      d <- z$thresholds %>%
+
+        dplyr::mutate(
+
+          Target = paste0(
+
+            round(
+              100 * Target_probability
+            ),
+
+            "%"
+          ),
+
+          WTP_USD = round(
+            WTP_USD_per_LY
+          ),
+
+          WTP_JPY_million = round(
+
+            WTP_JPY_per_LY / 1e6,
+
+            2
+          ),
+
+          Achieved_pct = round(
+
+            Achieved_probability * 100,
+
+            2
+          )
+        ) %>%
+
+        dplyr::select(
+
+          Intervention,
+
+          Comparator,
+
+          Target,
+
+          WTP_USD,
+
+          WTP_JPY_million,
+
+          Achieved_pct,
+
+          Status
+        )
+
+      print(
+
+        as.data.frame(d),
+
+        row.names = FALSE
+      )
+    }
+  })
+
+
+output$CGP_cr_pairwise_diagnostics <-
+  shiny::renderPrint({
+
+    z <- OUTPUT_DATA$CGP_cr_pairwise_ceac
+
+    shiny::req(
+      z,
+      !inherits(z, "error")
+    )
+
+    print(
+
+      as.data.frame(z$diagnostics),
+
+      row.names = FALSE,
+
+      digits = 5
+    )
+  })
+
+
+output$CGP_cr_pairwise_comparison_select <-
+  shiny::renderUI({
+
+    z <- OUTPUT_DATA$CGP_cr_pairwise_ceac
+
+    shiny::req(
+      z,
+      !inherits(z, "error")
+    )
+
+    d <- z$thresholds %>%
+
+      dplyr::distinct(
+
+        Intervention,
+
+        Comparator
+      )
+
+    choices <- setNames(
+
+      as.character(seq_len(nrow(d))),
+
+      paste(
+
+        d$Intervention,
+
+        "vs",
+
+        d$Comparator
+      )
+    )
+
+    selected <- which(
+
+      d$Intervention == "Test all" &
+
+        d$Comparator == "Test none"
+    )
+
+    shiny::selectInput(
+
+      "CGP_cr_pairwise_comparison",
+
+      "Comparison",
+
+      choices = choices,
+
+      selected = as.character(
+        selected[1]
+      )
+    )
+  })
+
+
+get_CGP_cr_selected_comparison <-
+  shiny::reactive({
+
+    z <- OUTPUT_DATA$CGP_cr_pairwise_ceac
+
+    shiny::req(
+      z,
+      !inherits(z, "error"),
+      input$CGP_cr_pairwise_comparison
+    )
+
+    d <- z$thresholds %>%
+
+      dplyr::distinct(
+
+        Intervention,
+
+        Comparator
+      )
+
+    i <- as.integer(
+
+      input$CGP_cr_pairwise_comparison
+    )
+
+    shiny::req(
+
+      is.finite(i),
+
+      i >= 1L,
+
+      i <= nrow(d)
+    )
+
+    list(
+
+      result = z,
+
+      intervention = d$Intervention[i],
+
+      comparator = d$Comparator[i]
+    )
+  })
+
+
+output$figure_CGP_cr_pairwise_CEAC <-
+  shiny::renderPlot({
+
+    z <- get_CGP_cr_selected_comparison()
+
+    plot_cr_pairwise_ceac(
+
+      result = z$result,
+
+      intervention = z$intervention,
+
+      comparator = z$comparator
+    )
+
+  }, res = 120)
+
+output$download_CGP_cr_pairwise_CEAC <-
+  shiny::downloadHandler(
+
+    filename = function() {
+
+      "CGP_pairwise_CEAC.pdf"
+    },
+
+    content = function(file) {
+
+      z <- get_CGP_cr_selected_comparison()
+
+      ggplot2::ggsave(
+
+        filename = file,
+
+        plot = plot_cr_pairwise_ceac(
+
+          result = z$result,
+
+          intervention = z$intervention,
+
+          comparator = z$comparator
+        ),
+
+        device = grDevices::cairo_pdf,
+
+        width = 180,
+
+        height = 115,
+
+        units = "mm"
       )
     }
   )

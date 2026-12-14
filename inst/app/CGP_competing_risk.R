@@ -5843,3 +5843,582 @@ output$CGP_cr_data_quality <- shiny::renderUI({
   )
 })
 
+
+# ============================================================
+# Pairwise cost-effectiveness acceptability curves
+# ============================================================
+
+calculate_cr_pairwise_ceac <- function(
+    psa,
+    wtp_values = sort(unique(c(
+      seq(0, 2000000, by = 5000),
+      5000000 / 150,
+      7500000 / 150,
+      10000000 / 150
+    ))),
+    targets = c(0.05, 0.50, 0.95),
+    max_wtp = 1e8,
+    exchange_rate = 150
+) {
+
+  C <- as.matrix(psa$costs)
+  E <- as.matrix(psa$effects)
+
+  stopifnot(
+    identical(dim(C), dim(E)),
+    identical(colnames(C), colnames(E)),
+    all(is.finite(C)),
+    all(is.finite(E))
+  )
+
+  strategies <- colnames(C)
+
+  stopifnot(
+    all(c(
+      "Test none",
+      "Test all"
+    ) %in% strategies)
+  )
+
+  selective_strategies <- setdiff(
+    strategies,
+    c("Test none", "Test all")
+  )
+
+  # Each strategy versus no testing
+
+  comparisons <- data.frame(
+
+    Intervention = setdiff(
+      strategies,
+      "Test none"
+    ),
+
+    Comparator = "Test none",
+
+    stringsAsFactors = FALSE
+  )
+
+  # Universal versus selective testing
+
+  if (length(selective_strategies) > 0L) {
+
+    comparisons <- rbind(
+
+      comparisons,
+
+      data.frame(
+
+        Intervention = "Test all",
+
+        Comparator = selective_strategies,
+
+        stringsAsFactors = FALSE
+      )
+    )
+  }
+
+  calculate_one <- function(
+    intervention,
+    comparator
+  ) {
+
+    delta_cost <-
+      C[, intervention] -
+      C[, comparator]
+
+    delta_effect <-
+      E[, intervention] -
+      E[, comparator]
+
+    # Probability of positive incremental NMB
+
+    probability_ce <- function(wtp) {
+
+      mean(
+
+        wtp * delta_effect -
+          delta_cost > 0
+      )
+    }
+
+    # A non-decreasing CEAC is guaranteed
+    # when incremental costs are non-negative.
+    # Negative effects then never contribute
+    # to positive NMB at non-negative WTP.
+
+    monotonic <- all(
+      delta_cost >= -1e-8
+    ) || all(
+      delta_effect >= -1e-12
+    )
+
+    # Maximum attainable probability
+    # as WTP approaches infinity
+
+    asymptotic_probability <- mean(
+
+      delta_effect > 0 |
+
+        (
+          delta_effect == 0 &
+            delta_cost < 0
+        )
+    )
+
+    # Find the minimum WTP attaining the target
+
+    find_wtp <- function(target) {
+
+      if (!monotonic) {
+
+        return(NA_real_)
+      }
+
+      if (probability_ce(0) >= target) {
+
+        return(0)
+      }
+
+      if (probability_ce(max_wtp) < target) {
+
+        return(NA_real_)
+      }
+
+      lower <- 0
+
+      upper <- max_wtp
+
+      # Binary search on the empirical CEAC
+
+      while (upper - lower > 1) {
+
+        middle <- (lower + upper) / 2
+
+        if (
+          probability_ce(middle) >= target
+        ) {
+
+          upper <- middle
+
+        } else {
+
+          lower <- middle
+        }
+      }
+
+      ceiling(upper)
+    }
+
+    thresholds <- vapply(
+
+      targets,
+
+      find_wtp,
+
+      numeric(1)
+    )
+
+    threshold_table <- data.frame(
+
+      Intervention = intervention,
+
+      Comparator = comparator,
+
+      Target_probability = targets,
+
+      WTP_USD_per_LY = thresholds,
+
+      WTP_JPY_per_LY =
+        thresholds * exchange_rate,
+
+      Achieved_probability = vapply(
+
+        thresholds,
+
+        function(x) {
+
+          if (is.na(x)) {
+
+            NA_real_
+
+          } else {
+
+            probability_ce(x)
+          }
+        },
+
+        numeric(1)
+      ),
+
+      Asymptotic_probability =
+        asymptotic_probability,
+
+      Nondecreasing_CEAC = monotonic,
+
+      Status = ifelse(
+
+        !monotonic,
+
+        "Non-monotonic CEAC",
+
+        ifelse(
+
+          is.na(thresholds),
+
+          "Target not reached",
+
+          "OK"
+        )
+      )
+    )
+
+    # Include estimated thresholds in the curve
+
+    wtp_grid <- sort(unique(c(
+
+      wtp_values,
+
+      thresholds[is.finite(thresholds)]
+    )))
+
+    ceac_table <- data.frame(
+
+      Intervention = intervention,
+
+      Comparator = comparator,
+
+      WTP = wtp_grid,
+
+      Probability_CE = vapply(
+
+        wtp_grid,
+
+        probability_ce,
+
+        numeric(1)
+      )
+    )
+
+    list(
+
+      thresholds = threshold_table,
+
+      ceac = ceac_table,
+
+      diagnostics = data.frame(
+
+        Intervention = intervention,
+
+        Comparator = comparator,
+
+        N_sim = length(delta_cost),
+
+        Mean_incremental_cost =
+          mean(delta_cost),
+
+        Mean_incremental_effect =
+          mean(delta_effect),
+
+        Probability_negative_effect =
+          mean(delta_effect < 0),
+
+        Probability_negative_cost =
+          mean(delta_cost < -1e-8),
+
+        Probability_CE_at_50000 =
+          probability_ce(50000)
+      )
+    )
+  }
+
+  results <- lapply(
+
+    seq_len(nrow(comparisons)),
+
+    function(i) {
+
+      calculate_one(
+
+        comparisons$Intervention[i],
+
+        comparisons$Comparator[i]
+      )
+    }
+  )
+
+  list(
+
+    thresholds = dplyr::bind_rows(
+      lapply(results, `[[`, "thresholds")
+    ),
+
+    ceac = dplyr::bind_rows(
+      lapply(results, `[[`, "ceac")
+    ),
+
+    diagnostics = dplyr::bind_rows(
+      lapply(results, `[[`, "diagnostics")
+    )
+  )
+}
+
+
+# ============================================================
+# Publication figure: pairwise CEAC with WTP thresholds
+# ============================================================
+
+plot_cr_pairwise_ceac <- function(
+    result,
+    intervention = "Test all",
+    comparator = "Test none",
+    show_reference_wtp = TRUE
+) {
+
+  d <- result$ceac %>%
+
+    dplyr::filter(
+
+      Intervention == intervention,
+
+      Comparator == comparator
+    )
+
+  thresholds <- result$thresholds %>%
+
+    dplyr::filter(
+
+      Intervention == intervention,
+
+      Comparator == comparator,
+
+      is.finite(WTP_USD_per_LY)
+    ) %>%
+
+    dplyr::mutate(
+
+      Label = paste0(
+
+        round(Target_probability * 100),
+
+        "%: $",
+
+        formatC(
+
+          WTP_USD_per_LY,
+
+          format = "f",
+
+          digits = 0,
+
+          big.mark = ","
+        )
+      )
+    )
+
+  stopifnot(nrow(d) > 0L)
+
+  xmax <- if (nrow(thresholds) > 0L) {
+
+    max(
+
+      100000,
+
+      1.15 * max(
+        thresholds$WTP_USD_per_LY
+      )
+    )
+
+  } else {
+
+    max(d$WTP)
+  }
+
+  p <- ggplot2::ggplot(
+
+    d,
+
+    ggplot2::aes(
+
+      x = WTP,
+
+      y = Probability_CE
+    )
+
+  ) +
+
+    ggplot2::geom_step(
+
+      linewidth = 0.9,
+
+      color = "#3979A8"
+    ) +
+
+    ggplot2::geom_hline(
+
+      yintercept = c(
+        0.05, 0.50, 0.95
+      ),
+
+      linetype = 3,
+
+      color = "grey60"
+    ) +
+
+    ggplot2::geom_segment(
+
+      data = thresholds,
+
+      ggplot2::aes(
+
+        x = WTP_USD_per_LY,
+
+        xend = WTP_USD_per_LY,
+
+        y = 0,
+
+        yend = Achieved_probability
+      ),
+
+      inherit.aes = FALSE,
+
+      linetype = 2,
+
+      linewidth = 0.5,
+
+      color = "#3979A8"
+    ) +
+
+    ggplot2::geom_point(
+
+      data = thresholds,
+
+      ggplot2::aes(
+
+        x = WTP_USD_per_LY,
+
+        y = Achieved_probability
+      ),
+
+      inherit.aes = FALSE,
+
+      color = "#3979A8",
+
+      size = 2.5
+    ) +
+
+    ggplot2::geom_text(
+
+      data = thresholds,
+
+      ggplot2::aes(
+
+        x = WTP_USD_per_LY,
+
+        y = Achieved_probability,
+
+        label = Label
+      ),
+
+      inherit.aes = FALSE,
+
+      hjust = 1.1,
+
+      vjust = -0.6,
+
+      size = 3.4
+    ) +
+
+    ggplot2::scale_x_continuous(
+
+      labels = scales::label_dollar(),
+
+      breaks = scales::breaks_pretty(6)
+    ) +
+
+    ggplot2::scale_y_continuous(
+
+      labels = scales::label_percent(
+        accuracy = 1
+      ),
+
+      breaks = c(
+        0, 0.05, 0.25,
+        0.50, 0.75, 0.95, 1
+      )
+    ) +
+
+    ggplot2::coord_cartesian(
+
+      xlim = c(0, xmax),
+
+      ylim = c(0, 1.06),
+
+      clip = "off"
+    ) +
+
+    ggplot2::labs(
+
+      title = paste(
+
+        intervention,
+
+        "vs",
+
+        comparator
+      ),
+
+      x = "Willingness to pay (USD per LY)",
+
+      y = "Probability of cost-effectiveness"
+    ) +
+
+    ggplot2::theme_classic(
+      base_size = 11
+    ) +
+
+    ggplot2::theme(
+
+      plot.title =
+        ggplot2::element_text(
+          size = 11,
+          face = "bold"
+        ),
+
+      axis.text =
+        ggplot2::element_text(
+          color = "black"
+        ),
+
+      plot.margin =
+        ggplot2::margin(
+          10, 20, 10, 15
+        )
+    )
+
+  # Illustrative Japanese reference benchmarks
+
+  if (show_reference_wtp) {
+
+    p <- p +
+
+      ggplot2::geom_vline(
+
+        xintercept = c(
+          50000,
+          200000,
+          400000
+        ),
+
+        color = "grey55",
+
+        linetype = 3,
+
+        linewidth = 0.4
+      )
+  }
+
+  return(p)
+}
+
+
