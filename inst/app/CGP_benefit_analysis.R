@@ -3,6 +3,9 @@ CGP_benefit_analysis_logic <- function() {
   clear_reactive_data(OUTPUT_DATA)
   OUTPUT_DATA$CGP_competing_risk_ui <- NULL
   OUTPUT_DATA$CGP_cr_auc_boot <- NULL
+  OUTPUT_DATA$CGP_revision_input <- NULL
+  OUTPUT_DATA$CGP_revision_temporal <- NULL
+  OUTPUT_DATA$CGP_revision_breast <- NULL
   gc()
   with(analysis_env, {
     withProgress(message = sample(nietzsche)[1], {
@@ -150,6 +153,26 @@ CGP_benefit_analysis_logic <- function() {
             cr_status,
             cr_valid,
             cr_exclusion_reason
+          )
+
+        # ============================================================
+        # Revision analysis cohort
+        # ============================================================
+
+        revision_cutoff <- as.Date(
+          "2030-12-31"
+        )
+
+        Data_revision_cohort <-
+          prepare_revision_cohort(
+
+            case_data = Data_case_target,
+
+            outcome3 = Data_outcome3,
+
+            evidence_ids = ID_evidence_ABC,
+
+            cutoff = revision_cutoff
           )
 
         # ============================================================
@@ -607,6 +630,141 @@ CGP_benefit_analysis_logic <- function() {
             Data_outcome3,
             by = "ID"
           )
+
+
+        # ============================================================
+        # Preserve inputs for on-demand revision analyses
+        # ============================================================
+
+        revision_breast_ids <-
+          Data_revision_cohort %>%
+
+          dplyr::filter(
+
+            OncoTree_LEVEL1 == "BREAST" |
+
+              Histology_original == "BREAST"
+          ) %>%
+
+          dplyr::pull(ID)
+
+        # Audit source evidence before FELIS transformations
+
+        OUTPUT_DATA$CGP_breast_source_biomarker_audit <-
+
+          Data_report_raw_original() %>%
+
+          dplyr::filter(
+
+            C.CAT調査結果.基本項目.ハッシュID %in%
+              revision_breast_ids,
+
+            C.CAT調査結果.変異情報.マーカー %in%
+              c("TMB", "MSI"),
+
+            C.CAT調査結果.エビデンス.エビデンスレベル %in%
+              c("A", "B")
+          ) %>%
+
+          dplyr::group_by(
+
+            Marker =
+              C.CAT調査結果.変異情報.マーカー,
+
+            Evidence =
+              C.CAT調査結果.エビデンス.エビデンスレベル,
+
+            Alteration =
+              C.CAT調査結果.変異情報.変異内容
+          ) %>%
+
+          dplyr::summarise(
+
+            N = dplyr::n_distinct(
+
+              C.CAT調査結果.基本項目.ハッシュID
+            ),
+
+            .groups = "drop"
+          )
+
+        # Preserve actionable breast cancer records only.
+        # This avoids keeping the entire mutation database
+        # in the additional analysis object.
+
+        revision_breast_report <- Data_report() %>%
+
+          dplyr::filter(
+
+            Tumor_Sample_Barcode %in%
+              revision_breast_ids,
+
+            Evidence_level %in% c("A", "B")
+          ) %>%
+
+          dplyr::select(
+
+            Tumor_Sample_Barcode,
+
+            Hugo_Symbol,
+
+            Variant_Classification,
+
+            amino.acid.change,
+
+            Evidence_level,
+
+            Drug,
+
+            Chromosome,
+
+            Start_Position,
+
+            Reference_Allele,
+
+            Tumor_Seq_Allele2
+          ) %>%
+
+          dplyr::distinct()
+
+        OUTPUT_DATA$CGP_revision_input <- list(
+
+          cohort = as.data.frame(
+            Data_revision_cohort
+          ),
+
+          data_fg = as.data.frame(
+            Data_fg
+          ),
+
+          predictors = fg_predictors,
+
+          histology_mapping = as.data.frame(
+
+            histology_mapping_patient %>%
+
+              dplyr::select(
+
+                ID,
+
+                Original_histology,
+
+                OncoTree_LEVEL1
+              )
+          ),
+
+          histology_minimum_n =
+            histology_minimum_n,
+
+          breast_report =
+            as.data.frame(revision_breast_report),
+
+          evidence_levels =
+            as.character(input$evidence_level),
+
+          cutoff = revision_cutoff
+        )
+
         # ============================================================
         # OncoTree mapping in the final competing-risk model cohort
         # ============================================================
@@ -2901,6 +3059,79 @@ CGP_benefit_analysis_logic <- function() {
                       )
                     )
                   }
+              ),
+
+              shiny::tabPanel(
+
+                title = "Temporal analysis",
+
+                value = "temporal",
+
+                shiny::tags$br(),
+
+                shiny::tags$h3(
+                  "15. Temporal analysis"
+                ),
+
+                shiny::tags$p(
+                  paste(
+                    "Enrollment periods are compared",
+                    "using crude outcomes and competing",
+                    "risk estimates. Temporal validation",
+                    "uses patients enrolled before 2024",
+                    "for model development."
+                  )
+                ),
+
+                shiny::actionButton(
+
+                  "CGP_revision_temporal_run",
+
+                  "Run temporal analysis"
+                ),
+
+                shiny::tags$hr(),
+
+                shiny::uiOutput(
+                  "CGP_revision_temporal_results"
+                )
+              ),
+
+              shiny::tabPanel(
+
+                title =
+                  "Incremental utility in breast cancer",
+
+                value = "breast_utility",
+
+                shiny::tags$br(),
+
+                shiny::tags$h3(
+                  "16. Incremental utility in breast cancer"
+                ),
+
+                shiny::tags$p(
+                  paste(
+                    "Actionable alterations are compared",
+                    "with hypothetical focused biomarker",
+                    "panels. This analysis evaluates",
+                    "gene coverage rather than actual",
+                    "companion diagnostic performance."
+                  )
+                ),
+
+                shiny::actionButton(
+
+                  "CGP_revision_breast_run",
+
+                  "Run breast cancer analysis"
+                ),
+
+                shiny::tags$hr(),
+
+                shiny::uiOutput(
+                  "CGP_revision_breast_results"
+                )
               )
             )
         }
@@ -7607,6 +7838,22 @@ output$download_CGP_cr_supplementary_tables <-
           pairwise$diagnostics
       }
 
+      # Additional analyses for Reviewer 1
+
+      tables <- c(
+
+        tables,
+
+        collect_revision_tables(
+
+          temporal =
+            OUTPUT_DATA$CGP_revision_temporal,
+
+          breast =
+            OUTPUT_DATA$CGP_revision_breast
+        )
+      )
+
       tables <- Filter(
 
         function(x) {
@@ -7923,3 +8170,1032 @@ output$download_CGP_cr_pairwise_CEAC <-
       )
     }
   )
+
+
+# ============================================================
+# On-demand temporal analysis
+# ============================================================
+
+shiny::observeEvent(
+
+  input$CGP_revision_temporal_run,
+
+  {
+
+    z <- OUTPUT_DATA$CGP_revision_input
+
+    shiny::req(z)
+
+    OUTPUT_DATA$CGP_revision_temporal <- NULL
+
+    OUTPUT_DATA$CGP_revision_temporal <-
+
+      tryCatch({
+
+        if (!setequal(
+
+          z$evidence_levels,
+
+          c("A", "B")
+
+        )) {
+
+          stop(
+
+            "Select evidence levels A and B ",
+
+            "for the manuscript revision analysis."
+          )
+        }
+
+        shiny::withProgress(
+
+          message = "Temporal analysis",
+
+          value = 0,
+
+          {
+
+            run_revision_temporal(
+
+              revision_cohort = z$cohort,
+
+              data_fg = z$data_fg,
+
+              predictors = z$predictors,
+
+              histology_mapping =
+                z$histology_mapping,
+
+              histology_minimum_n =
+                z$histology_minimum_n,
+
+              progress = function(p, msg) {
+
+                shiny::setProgress(
+
+                  value = p,
+
+                  detail = msg
+                )
+              }
+            )
+          }
+        )
+
+      }, error = function(e) e)
+  },
+
+  ignoreInit = TRUE
+)
+
+
+# ============================================================
+# On-demand breast cancer incremental utility analysis
+# ============================================================
+
+shiny::observeEvent(
+
+  input$CGP_revision_breast_run,
+
+  {
+
+    z <- OUTPUT_DATA$CGP_revision_input
+
+    shiny::req(z)
+
+    OUTPUT_DATA$CGP_revision_breast <- NULL
+
+    OUTPUT_DATA$CGP_revision_breast <-
+
+      tryCatch({
+
+        if (!setequal(
+
+          z$evidence_levels,
+
+          c("A", "B")
+
+        )) {
+
+          stop(
+
+            "Select evidence levels A and B ",
+
+            "for the manuscript revision analysis."
+          )
+        }
+
+        shiny::withProgress(
+
+          message = "Breast cancer incremental utility",
+
+          value = 0.5,
+
+          {
+
+            run_revision_breast(
+
+              revision_cohort = z$cohort,
+
+              report_data = z$breast_report
+            )
+          }
+        )
+
+      }, error = function(e) e)
+  },
+
+  ignoreInit = TRUE
+)
+
+
+# ============================================================
+# UI helpers for revision analyses
+# ============================================================
+
+revision_table_ui <- function(
+    title,
+    x,
+    expanded = FALSE
+) {
+
+  if (inherits(x, "error")) {
+
+    content <- shiny::tags$pre(
+
+      conditionMessage(x),
+
+      style = "color: red;"
+    )
+
+  } else if (is.null(x)) {
+
+    content <- shiny::tags$p(
+      "Not available."
+    )
+
+  } else {
+
+    content <- shiny::tags$div(
+
+      style = paste(
+
+        "overflow-x: auto;",
+
+        "overflow-y: auto;",
+
+        "max-height: 650px;"
+      ),
+
+      shiny::tags$pre(
+
+        paste(
+
+          capture.output(
+
+            print(
+
+              as.data.frame(x),
+
+              row.names = FALSE,
+
+              digits = 5
+            )
+          ),
+
+          collapse = "\n"
+        )
+      )
+    )
+  }
+
+  shiny::tags$details(
+
+    open = if (expanded) "open" else NULL,
+
+    shiny::tags$summary(
+      shiny::tags$b(title)
+    ),
+
+    content
+  )
+}
+
+
+revision_cif_ui <- function(
+    title,
+    result,
+    expanded = FALSE
+) {
+
+  if (inherits(result, "error")) {
+
+    return(
+
+      revision_table_ui(
+
+        title,
+
+        result,
+
+        expanded
+      )
+    )
+  }
+
+  if (is.null(result)) {
+
+    return(
+
+      revision_table_ui(
+        title,
+        NULL
+      )
+    )
+  }
+
+  z <- result$summary %>%
+
+    dplyr::mutate(
+
+      CIF_pct = 100 * CIF,
+
+      Lower_pct = 100 * Lower,
+
+      Upper_pct = 100 * Upper
+    ) %>%
+
+    dplyr::select(
+
+      Group,
+
+      N,
+
+      Event,
+
+      Months,
+
+      CIF_pct,
+
+      Lower_pct,
+
+      Upper_pct,
+
+      N_at_risk,
+
+      Supported
+    )
+
+  shiny::tagList(
+
+    revision_table_ui(
+
+      paste(title, "- CIF"),
+
+      z,
+
+      expanded
+    ),
+
+    revision_table_ui(
+
+      paste(title, "- Gray's test"),
+
+      result$gray_test
+    )
+  )
+}
+
+
+revision_figure_ui <- function(
+    id,
+    height = "450px"
+) {
+
+  shiny::tagList(
+
+    shiny::plotOutput(
+
+      id,
+
+      height = height
+    ),
+
+    shiny::downloadButton(
+
+      paste0("download_", id),
+
+      "Download figure (PDF)"
+    )
+  )
+}
+
+
+output$CGP_revision_temporal_results <-
+  shiny::renderUI({
+
+    z <- OUTPUT_DATA$CGP_revision_temporal
+
+    if (is.null(z)) {
+
+      return(
+
+        shiny::tags$p(
+
+          "Run temporal analysis to display results."
+        )
+      )
+    }
+
+    if (inherits(z, "error")) {
+
+      return(
+
+        shiny::tags$pre(
+
+          conditionMessage(z),
+
+          style = "color: red;"
+        )
+      )
+    }
+
+    adjusted <- z$adjusted
+
+    validation <- z$temporal_validation
+
+    shiny::tagList(
+
+      shiny::tags$h4(
+        "15.1. Study population"
+      ),
+
+      revision_table_ui(
+
+        "Data cutoff diagnostics",
+
+        z$cutoff_diagnostics,
+
+        expanded = TRUE
+      ),
+
+      revision_table_ui(
+
+        "Sample summary",
+
+        z$sample_summary,
+
+        expanded = TRUE
+      ),
+
+      shiny::tags$h4(
+        "15.2. Outcomes by enrollment period"
+      ),
+
+      revision_table_ui(
+
+        "Three enrollment periods",
+
+        z$summary_period,
+
+        expanded = TRUE
+      ),
+
+      revision_table_ui(
+
+        "Before 2024 versus 2024 onwards",
+
+        z$summary_binary,
+
+        expanded = TRUE
+      ),
+
+      revision_table_ui(
+
+        "Annual outcomes",
+
+        z$summary_year
+      ),
+
+      if (!inherits(z$cif, "error")) {
+
+        revision_figure_ui(
+
+          "figure_CGP_revision_period_outcomes"
+        )
+      },
+
+      shiny::tags$h4(
+        "15.3. Competing-risk analysis"
+      ),
+
+      shiny::tags$p(
+        paste(
+          "Death before recommended therapy",
+          "is treated as a competing event.",
+          "Unsupported estimates are not reported.",
+          "Gray's test compares cumulative",
+          "incidence functions between groups."
+        )
+      ),
+
+      revision_cif_ui(
+
+        "All available follow-up",
+
+        z$cif,
+
+        expanded = TRUE
+      ),
+
+      revision_cif_ui(
+
+        "Follow-up restricted to 12 months",
+
+        z$cif_12m
+      ),
+
+      revision_cif_ui(
+
+        "2019-2023 versus 2024-2025",
+
+        z$cif_binary
+      ),
+
+      revision_cif_ui(
+
+        "2019-2021 versus 2022-2023",
+
+        z$cif_early
+      ),
+
+      revision_cif_ui(
+
+        "Potentially mature 12-month follow-up",
+
+        z$cif_mature
+      ),
+
+      if (!inherits(z$cif, "error")) {
+
+        revision_figure_ui(
+
+          "figure_CGP_revision_period_CIF"
+        )
+      },
+
+      shiny::tags$h4(
+        "15.4. Adjusted Fine-Gray regression"
+      ),
+
+      if (inherits(adjusted, "error")) {
+
+        revision_table_ui(
+
+          "Model error",
+
+          adjusted,
+
+          expanded = TRUE
+        )
+
+      } else {
+
+        shiny::tagList(
+
+          revision_table_ui(
+
+            "Adjusted subdistribution hazard ratios",
+
+            adjusted$coefficients,
+
+            expanded = TRUE
+          ),
+
+          revision_figure_ui(
+
+            "figure_CGP_revision_period_FG",
+
+            height = "600px"
+          )
+        )
+      },
+
+      shiny::tags$h4(
+        "15.5. Temporal validation"
+      ),
+
+      shiny::tags$p(
+        paste(
+          "Models are trained on patients enrolled",
+          "before 2024, with administrative censoring",
+          "at the end of 2023. Patients enrolled",
+          "from 2024 onwards are used for validation."
+        )
+      ),
+
+      if (inherits(validation, "error")) {
+
+        revision_table_ui(
+
+          "Validation error",
+
+          validation,
+
+          expanded = TRUE
+        )
+
+      } else {
+
+        shiny::tagList(
+
+          revision_table_ui(
+
+            "Temporal validation population",
+
+            validation$sample_summary,
+
+            expanded = TRUE
+          ),
+
+          revision_table_ui(
+
+            "Unseen categorical levels",
+
+            validation$unseen_levels
+          ),
+
+          revision_table_ui(
+
+            "Predictive performance",
+
+            validation$performance,
+
+            expanded = TRUE
+          ),
+
+          revision_table_ui(
+
+            "Removed predictors",
+
+            validation$removed_predictors
+          ),
+
+          shiny::tags$p(
+
+            paste(
+
+              "Training observations administratively",
+
+              "truncated at the end of 2023:",
+
+              validation$N_train_truncated
+            )
+          )
+        )
+      }
+    )
+  })
+
+
+output$CGP_revision_breast_results <-
+  shiny::renderUI({
+
+    z <- OUTPUT_DATA$CGP_revision_breast
+
+    if (is.null(z)) {
+
+      return(
+
+        shiny::tags$p(
+
+          "Run breast cancer analysis to display results."
+        )
+      )
+    }
+
+    if (inherits(z, "error")) {
+
+      return(
+
+        shiny::tags$pre(
+
+          conditionMessage(z),
+
+          style = "color: red;"
+        )
+      )
+    }
+
+    shiny::tagList(
+
+      shiny::tags$h4(
+        "16.1. Study population and consistency"
+      ),
+
+      revision_table_ui(
+
+        "Source TMB/MSI evidence before FELIS preprocessing",
+
+        OUTPUT_DATA$CGP_breast_source_biomarker_audit,
+
+        expanded = TRUE
+      ),
+
+      revision_table_ui(
+
+        "Consistency with Outcome 1",
+
+        z$consistency,
+
+        expanded = TRUE
+      ),
+
+      shiny::tags$h4(
+        "16.2. Actionable alteration landscape"
+      ),
+
+      revision_table_ui(
+
+        "Gene and alteration type",
+
+        z$gene_summary,
+
+        expanded = TRUE
+      ),
+
+      revision_table_ui(
+
+        "Individual actionable alterations",
+
+        z$alteration_summary
+      ),
+
+      revision_table_ui(
+
+        "Evidence-associated drugs",
+
+        z$drug_summary
+      ),
+
+      revision_figure_ui(
+
+        "figure_CGP_revision_breast_genes",
+
+        height = "650px"
+      ),
+
+      shiny::tags$h4(
+        "16.3. Hypothetical focused panel comparison"
+      ),
+
+      shiny::tags$p(
+
+        paste(
+
+          "Focused panel:",
+
+          paste(
+
+            z$focused$panel_genes,
+
+            collapse = ", "
+          )
+        )
+      ),
+
+      revision_table_ui(
+
+        "Incremental actionable alteration yield",
+
+        z$focused$yield,
+
+        expanded = TRUE
+      ),
+
+      revision_table_ui(
+
+        "Outcomes by patient category",
+
+        z$focused$outcomes,
+
+        expanded = TRUE
+      ),
+
+      revision_table_ui(
+
+        "Alterations beyond the focused panel",
+
+        z$focused$beyond_summary
+      ),
+
+      revision_cif_ui(
+
+        "Treatment initiation by patient category",
+
+        z$focused$cif
+      ),
+
+      shiny::tags$h4(
+        "16.4. Extended biomarker comparison"
+      ),
+
+      shiny::tags$p(
+
+        paste(
+
+          "Extended biomarkers:",
+
+          paste(
+
+            z$extended$panel_genes,
+
+            collapse = ", "
+          )
+        )
+      ),
+
+      revision_table_ui(
+
+        "Incremental actionable alteration yield",
+
+        z$extended$yield,
+
+        expanded = TRUE
+      ),
+
+      revision_table_ui(
+
+        "Outcomes by patient category",
+
+        z$extended$outcomes
+      ),
+
+      revision_table_ui(
+
+        "Alterations beyond extended biomarkers",
+
+        z$extended$beyond_summary
+      ),
+
+      revision_cif_ui(
+
+        "Treatment initiation by patient category",
+
+        z$extended$cif
+      ),
+
+      revision_figure_ui(
+
+        "figure_CGP_revision_breast_panel"
+      ),
+
+      shiny::tags$h4(
+        "16.5. Variant-specific assay coverage review"
+      ),
+
+      shiny::tags$p(
+        paste(
+          "This template can be used to curate",
+          "variant-specific coverage for a defined",
+          "commercial assay. The current comparison",
+          "is based on gene scope only."
+        )
+      ),
+
+      revision_table_ui(
+
+        "Coverage review template",
+
+        z$coverage_template
+      )
+    )
+  })
+
+
+# ============================================================
+# Register publication figures and PDF downloads
+# ============================================================
+
+register_revision_plot <- function(
+    id,
+    get_data,
+    plot_function,
+    width = 180,
+    height = 110
+) {
+
+  force(id)
+
+  force(get_data)
+
+  force(plot_function)
+
+  force(width)
+
+  force(height)
+
+  output[[id]] <- shiny::renderPlot({
+
+    z <- get_data()
+
+    shiny::req(z)
+
+    shiny::validate(
+
+      shiny::need(
+
+        !inherits(z, "error"),
+
+        if (inherits(z, "error")) {
+
+          conditionMessage(z)
+
+        } else {
+          ""
+        }
+      )
+    )
+
+    plot_function(z)
+
+  }, res = 120)
+
+  output[[paste0("download_", id)]] <-
+
+    shiny::downloadHandler(
+
+      filename = function() {
+
+        paste0(
+
+          sub("^figure_", "", id),
+
+          ".pdf"
+        )
+      },
+
+      content = function(file) {
+
+        z <- get_data()
+
+        shiny::req(
+
+          z,
+
+          !inherits(z, "error")
+        )
+
+        ggplot2::ggsave(
+
+          filename = file,
+
+          plot = plot_function(z),
+
+          device = grDevices::cairo_pdf,
+
+          width = width,
+
+          height = height,
+
+          units = "mm"
+        )
+      }
+    )
+}
+
+
+# Figure 1: Outcomes by enrollment period
+
+register_revision_plot(
+
+  id = "figure_CGP_revision_period_outcomes",
+
+  get_data = function() {
+
+    OUTPUT_DATA$CGP_revision_temporal
+  },
+
+  plot_function = function(z) {
+
+    shiny::req(
+
+      !inherits(z$cif, "error")
+    )
+
+    plot_revision_period_outcomes(
+
+      z$summary_period,
+
+      z$cif
+    )
+  },
+
+  width = 180,
+
+  height = 110
+)
+
+
+# Figure 2: Competing-risk cumulative incidence
+
+register_revision_plot(
+
+  id = "figure_CGP_revision_period_CIF",
+
+  get_data = function() {
+
+    OUTPUT_DATA$CGP_revision_temporal
+  },
+
+  plot_function = function(z) {
+
+    shiny::req(
+
+      !inherits(z$cif, "error")
+    )
+
+    plot_revision_period_cif(
+      z$cif
+    )
+  },
+
+  width = 180,
+
+  height = 100
+)
+
+
+# Figure 3: Adjusted enrollment-period sHR
+
+register_revision_plot(
+
+  id = "figure_CGP_revision_period_FG",
+
+  get_data = function() {
+
+    OUTPUT_DATA$CGP_revision_temporal
+  },
+
+  plot_function = function(z) {
+
+    shiny::req(
+
+      !inherits(z$adjusted, "error")
+    )
+
+    plot_revision_period_fg(
+      z$adjusted
+    )
+  },
+
+  width = 180,
+
+  height = 160
+)
+
+
+# Figure 4: Breast cancer actionable alterations
+
+register_revision_plot(
+
+  id = "figure_CGP_revision_breast_genes",
+
+  get_data = function() {
+
+    OUTPUT_DATA$CGP_revision_breast
+  },
+
+  plot_function = function(z) {
+
+    plot_revision_breast_genes(z)
+  },
+
+  width = 150,
+
+  height = 170
+)
+
+
+# Figure 5: Focused panel comparison
+
+register_revision_plot(
+
+  id = "figure_CGP_revision_breast_panel",
+
+  get_data = function() {
+
+    OUTPUT_DATA$CGP_revision_breast
+  },
+
+  plot_function = function(z) {
+
+    plot_revision_breast_panel(z)
+  },
+
+  width = 180,
+
+  height = 95
+)
+
