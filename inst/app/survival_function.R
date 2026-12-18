@@ -84,10 +84,9 @@ fun_zero <- function(a, b){
   return(ifelse(b == 0, 0, a / b))
 }
 convert_date <- function(x) {
-  case_when(
-    x < "1924-02-19" & x > "1901-01-01" ~ paste0("20", str_sub(x, 3, 10)),
-    TRUE ~ x
-  )
+  rows <- which(x < "1924-02-19" & x > "1901-01-01")
+  x[rows] <- paste0("20", str_sub(x[rows], 3, 10))
+  x
 }
 
 gg_empty = function(){

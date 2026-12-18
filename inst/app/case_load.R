@@ -304,25 +304,30 @@ Data_case_raw_pre =  reactive({
     }, by = id_col, .SDcols = reason_col]
     clin_tmp = clin_tmp %>%
       left_join(EP_treat_data, by="C.CAT調査結果.基本項目.ハッシュID")
+    histology <- clin_tmp[, .(
+      organ = 症例.基本情報.がん種.OncoTree.LEVEL1.,
+      label = 症例.基本情報.がん種.OncoTree..名称.
+    )]
+    histology_lookup <- unique(histology)
+    histology_rows <- histology_lookup[histology, on = .(organ, label), which = TRUE]
+    histology_lookup <- histology_lookup %>%
+      dplyr::mutate(
+        organ = case_when(organ == "WHO_BRAIN" ~ "BRAIN", TRUE ~ organ),
+        label = str_split(str_replace(label, "\\)", "\\)__"), "__", simplify = TRUE)[, 1],
+        label = case_when(
+          str_detect(label, paste0(" \\(", organ, "\\)")) ~ organ,
+          TRUE ~ label
+        ),
+        code = str_replace(str_replace(label, "\\)", ""), ".*\\(", ""),
+        code = dplyr::coalesce(code, organ)
+      )
     clin_tmp = clin_tmp %>%
       dplyr::mutate(
         症例.背景情報.ECOG.PS.名称. = as.character(症例.背景情報.ECOG.PS.名称.),
-        症例.基本情報.がん種.OncoTree.LEVEL1. = case_when(
-          症例.基本情報.がん種.OncoTree.LEVEL1. == "WHO_BRAIN" ~ "BRAIN",
-          TRUE ~ 症例.基本情報.がん種.OncoTree.LEVEL1.
-        ),
-        症例.基本情報.がん種.OncoTree..名称. =
-          str_split(str_replace(症例.基本情報.がん種.OncoTree..名称.,
-                                "\\)", "\\)__"), "__", simplify = TRUE)[,1],
-        症例.基本情報.がん種.OncoTree..名称. = case_when(
-          str_detect(症例.基本情報.がん種.OncoTree..名称., paste0(" \\(", 症例.基本情報.がん種.OncoTree.LEVEL1., "\\)")) ~ 症例.基本情報.がん種.OncoTree.LEVEL1.,
-          TRUE ~ 症例.基本情報.がん種.OncoTree..名称.
-        ),
-        症例.基本情報.がん種.OncoTree. = str_replace(str_replace(症例.基本情報.がん種.OncoTree..名称., "\\)", ""), ".*\\(",""),
-        症例.基本情報.がん種.OncoTree. = case_when(
-          is.na(症例.基本情報.がん種.OncoTree.) ~ 症例.基本情報.がん種.OncoTree.LEVEL1.,
-          TRUE ~ 症例.基本情報.がん種.OncoTree.
-        ),症例.がん種情報.登録時転移有無.名称. = case_when(
+        症例.基本情報.がん種.OncoTree.LEVEL1. = histology_lookup$organ[histology_rows],
+        症例.基本情報.がん種.OncoTree..名称. = histology_lookup$label[histology_rows],
+        症例.基本情報.がん種.OncoTree. = histology_lookup$code[histology_rows],
+        症例.がん種情報.登録時転移有無.名称. = case_when(
           is.na(症例.がん種情報.登録時転移有無.名称.) ~ "不明",
           症例.がん種情報.登録時転移有無.名称. == "" ~ "不明",
           TRUE ~ 症例.がん種情報.登録時転移有無.名称.
@@ -704,13 +709,13 @@ Data_case_raw_pre =  reactive({
       )
     }
     incProgress(1 / 4)
-    Data_survival = clin_tmp %>%
+    case_ids <- clin_tmp$C.CAT調査結果.基本項目.ハッシュID
+    registration_dates <- clin_tmp %>%
       dplyr::select(C.CAT調査結果.基本項目.ハッシュID, 症例.管理情報.登録日) %>%
-      dplyr::arrange(C.CAT調査結果.基本項目.ハッシュID, desc(症例.管理情報.登録日)) %>%
+      dplyr::arrange(desc(症例.管理情報.登録日)) %>%
       dplyr::distinct(C.CAT調査結果.基本項目.ハッシュID, .keep_all = TRUE)
-    clin_tmp = clin_tmp %>%
-      dplyr::select(-症例.管理情報.登録日)
-    clin_tmp = left_join(clin_tmp, Data_survival, by="C.CAT調査結果.基本項目.ハッシュID")
+    registration_rows <- match(case_ids, registration_dates$C.CAT調査結果.基本項目.ハッシュID)
+    clin_tmp$症例.管理情報.登録日 <- registration_dates$症例.管理情報.登録日[registration_rows]
 
     parse_distinct_dates <- function(values) {
       date_strings <- unique(values)
@@ -739,33 +744,28 @@ Data_case_raw_pre =  reactive({
       }
     }
 
-    Data_survival = clin_tmp %>%
-      dplyr::mutate(
-        final_observe = dplyr::coalesce(
-          parse_distinct_dates(trimws(症例.転帰情報.死亡日)),
-          pmax(
-            parse_distinct_dates(trimws(症例.転帰情報.最終生存確認日)),
-            followup_dates$treatment_end,
-            followup_dates$treatment_start,
-            followup_dates$registration,
-            na.rm = TRUE
-          )
-        )
+    death_date <- clin_tmp$症例.転帰情報.死亡日
+    final_observe <- dplyr::coalesce(
+      parse_distinct_dates(trimws(death_date)),
+      pmax(
+        parse_distinct_dates(trimws(clin_tmp$症例.転帰情報.最終生存確認日)),
+        followup_dates$treatment_end,
+        followup_dates$treatment_start,
+        followup_dates$registration,
+        na.rm = TRUE
       )
-    Data_survival = Data_survival %>%
-      dplyr::mutate(censor = case_when(
-        症例.転帰情報.死亡日 != ""  & !is.na(症例.転帰情報.死亡日) & 症例.転帰情報.死亡日 != "           " ~ 1,
-        TRUE ~ 0)) %>%
-      dplyr::arrange(C.CAT調査結果.基本項目.ハッシュID)
-    Data_survival_tmp = Data_survival %>%
-      dplyr::select(C.CAT調査結果.基本項目.ハッシュID, censor) %>%
-      dplyr::arrange(desc(censor)) %>%
-      dplyr::distinct(C.CAT調査結果.基本項目.ハッシュID, .keep_all = TRUE)
-    clin_tmp = left_join(clin_tmp, Data_survival_tmp, by="C.CAT調査結果.基本項目.ハッシュID")
-    Data_survival = Data_survival %>%
-      dplyr::select(C.CAT調査結果.基本項目.ハッシュID, final_observe) %>%
-      dplyr::arrange(desc(final_observe)) %>%
-      dplyr::distinct(C.CAT調査結果.基本項目.ハッシュID, .keep_all = TRUE)
+    )
+    followup <- data.table(
+      ID = case_ids,
+      censor = as.numeric(!is.na(death_date) & death_date != "" & death_date != "           "),
+      final_observe = final_observe
+    )
+    # Retain NA when every observation date for the case is missing.
+    followup_by_case <- followup[, .(
+      censor = max(censor),
+      final_observe = if (all(is.na(final_observe))) final_observe[1L] else max(final_observe, na.rm = TRUE)
+    ), by = ID]
+    followup_rows <- match(case_ids, followup_by_case$ID)
     date_columns <- c(
       "EP_treat_date",
       "症例.EP前レジメン情報.投与開始日", "症例.EP前レジメン情報.投与終了日",
@@ -773,8 +773,12 @@ Data_case_raw_pre =  reactive({
       "症例.EP前副作用情報.発症.覚知.日付", "症例.EP後副作用情報.発症.覚知.日付",
       "症例.背景情報.診断日"
     )
-    clin_tmp = left_join(clin_tmp, Data_survival, by="C.CAT調査結果.基本項目.ハッシュID") %>%
-      dplyr::mutate(across(all_of(date_columns), parse_distinct_dates))
+    clin_tmp = clin_tmp %>%
+      dplyr::mutate(
+        censor = followup_by_case$censor[followup_rows],
+        final_observe = followup_by_case$final_observe[followup_rows],
+        across(all_of(date_columns), parse_distinct_dates)
+      )
     clin_tmp$症例.EP前レジメン情報.化学療法レジメン名称[is.na(clin_tmp$症例.EP前レジメン情報.化学療法レジメン名称)] = ""
     clin_tmp$症例.EP後レジメン情報.化学療法レジメン名称[is.na(clin_tmp$症例.EP後レジメン情報.化学療法レジメン名称)] = ""
     clin_tmp$症例.EP前レジメン情報.最良総合効果.名称.[is.na(clin_tmp$症例.EP前レジメン情報.最良総合効果.名称.)] = "Unknown"
@@ -901,50 +905,43 @@ if (CCAT_FLAG & file.exists(file.path(app_dir, "source", "clinical_data_whole.qs
           dplyr::filter(!C.CAT調査結果.基本項目.ハッシュID %in% ID_exclude)
       } else {
         clin_tmp = Data_case_raw_pre()
-        # figure_drug_load_trigger(figure_drug_load_trigger() + 1)
-        ID_pre_CGP_lines = Data_drug_raw() %>%
-          dplyr::filter(TxCGP == "Pre") %>%
-          dplyr::select(ID, CTx_line) %>%
-          dplyr::arrange(desc(CTx_line)) %>%
-          dplyr::distinct()
-        colnames(ID_pre_CGP_lines) = c("ID", "CTx_lines_before_CGP")
-        ID_pre_CGP_RECIST = Data_drug_raw() %>%
-          dplyr::filter(TxCGP == "Pre") %>%
-          dplyr::select(ID, RECIST) %>%
-          dplyr::arrange(desc(RECIST)) %>%
-          dplyr::distinct()
-        colnames(ID_pre_CGP_RECIST) = c("ID", "RECIST")
-        ID_pre_CGP_RECIST = ID_pre_CGP_RECIST %>% dplyr::mutate(RECIST = case_when(
-          RECIST == "5" ~ "CR",
-          RECIST == "4" ~ "PR",
-          RECIST == "3" ~ "SD",
-          RECIST == "2" ~ "PD",
-          RECIST == "1" ~ "NE",
-          RECIST == "0" ~ "NE",
+        drug <- Data_drug_raw() %>%
+          dplyr::select(ID, TxCGP, CTx_line, RECIST, 投与開始日) %>%
+          as.data.table()
+        maximum_or_missing <- function(values) {
+          if (all(is.na(values))) values[NA_integer_] else max(values, na.rm = TRUE)
+        }
+        drug_by_case <- drug[, {
+          pre <- TxCGP %in% "Pre"
+          start_rows <- match(c(1L, 2L), CTx_line)
+          .(
+            pre_line = maximum_or_missing(CTx_line[pre]),
+            pre_recist = maximum_or_missing(RECIST[pre]),
+            has_pre = any(pre),
+            start_1L = 投与開始日[start_rows[1L]],
+            start_2L = 投与開始日[start_rows[2L]],
+            has_post = any(TxCGP %in% "Post")
+          )
+        }, by = ID]
+        drug_rows <- match(clin_tmp$C.CAT調査結果.基本項目.ハッシュID, drug_by_case$ID)
+        pre_line <- drug_by_case$pre_line[drug_rows]
+        pre_line[is.na(pre_line)] <- "0"
+        best_recist <- drug_by_case$pre_recist[drug_rows]
+        recist <- case_when(
+          best_recist == "5" ~ "CR",
+          best_recist == "4" ~ "PR",
+          best_recist == "3" ~ "SD",
+          best_recist == "2" ~ "PD",
           TRUE ~ "NE"
-        ))
-        ID_pre_CGP_1L_date = Data_drug_raw() %>%
-          dplyr::filter(CTx_line == 1) %>%
-          dplyr::select(ID, 投与開始日)
-        colnames(ID_pre_CGP_1L_date) = c("ID", "start_1L")
-        ID_pre_CGP_2L_date = Data_drug_raw() %>%
-          dplyr::filter(CTx_line == 2) %>%
-          dplyr::select(ID, 投与開始日)
-        colnames(ID_pre_CGP_2L_date) = c("ID", "start_2L")
-        clin_tmp$CTx_lines_before_CGP = unlist(lapply(list(clin_tmp$C.CAT調査結果.基本項目.ハッシュID), function(x) {
-          as.vector(ID_pre_CGP_lines$CTx_lines_before_CGP[match(x, ID_pre_CGP_lines$ID)])}))
-        clin_tmp$pre_CGP_best_RECIST = unlist(lapply(list(clin_tmp$C.CAT調査結果.基本項目.ハッシュID), function(x) {
-          as.vector(ID_pre_CGP_RECIST$RECIST[match(x, ID_pre_CGP_RECIST$ID)])}))
-        clin_tmp$Date_start_1L = unlist(lapply(list(clin_tmp$C.CAT調査結果.基本項目.ハッシュID), function(x) {
-          as.vector(ID_pre_CGP_1L_date$start_1L[match(x, ID_pre_CGP_1L_date$ID)])}))
-        clin_tmp$Date_start_2L = unlist(lapply(list(clin_tmp$C.CAT調査結果.基本項目.ハッシュID), function(x) {
-          as.vector(ID_pre_CGP_2L_date$start_2L[match(x, ID_pre_CGP_2L_date$ID)])}))
-        clin_tmp$Date_start_1L = as.Date(clin_tmp$Date_start_1L)
-        clin_tmp$Date_start_2L = as.Date(clin_tmp$Date_start_2L)
-        clin_tmp$CTx_lines_before_CGP[is.na(clin_tmp$CTx_lines_before_CGP)] = "0"
-        clin_tmp$pre_CGP_best_RECIST[is.na(clin_tmp$pre_CGP_best_RECIST)] = "CTx_naive"
+        )
+        recist[!drug_by_case$has_pre[drug_rows] %in% TRUE] <- "CTx_naive"
         clin_tmp = clin_tmp %>%
-          dplyr::mutate(time_enroll_treat =
+          dplyr::mutate(
+                        CTx_lines_before_CGP = pre_line,
+                        pre_CGP_best_RECIST = recist,
+                        Date_start_1L = as.Date(as.vector(drug_by_case$start_1L[drug_rows])),
+                        Date_start_2L = as.Date(as.vector(drug_by_case$start_2L[drug_rows])),
+                        time_enroll_treat =
                           as.integer(difftime(EP_treat_date,
                                               症例.管理情報.登録日,
                                               units = "days")),
@@ -974,14 +971,10 @@ if (CCAT_FLAG & file.exists(file.path(app_dir, "source", "clinical_data_whole.qs
                           time_2L_final -
                           time_enroll_final
           )
-        Data_tmp = Data_drug_raw() %>% dplyr::filter(
-          TxCGP == "Post") %>%
-          dplyr::distinct()
-        ID_tmp = unique(Data_tmp$ID)
-        clin_tmp$afterCGPtreat = clin_tmp$EP_treat
-        clin_tmp$afterCGPtreat[clin_tmp$C.CAT調査結果.基本項目.ハッシュID %in% ID_tmp] <- 1
         clin_tmp = clin_tmp %>%
-          dplyr::mutate(treat_group = case_when(
+          dplyr::mutate(
+            afterCGPtreat = if_else(drug_by_case$has_post[drug_rows] %in% TRUE, 1, EP_treat),
+            treat_group = case_when(
             afterCGPtreat == 1 & EP_treat == 1 ~ "Targetable mutation (+) and recommended treatment done",
             afterCGPtreat == 1 & EP_option == 1 ~ "Targetable mutation (+) and other treatment done",
             afterCGPtreat == 1 & EP_option == 0 ~ "Targetable mutation (-) and treatment done",
