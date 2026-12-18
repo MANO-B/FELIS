@@ -3,7 +3,7 @@ oncoprint_logic <- function(include_patient_table = FALSE) {
   prepare_cohort <- is.null(OUTPUT_DATA$oncoprint_Data_oncoprint)
   if (prepare_cohort) clear_reactive_data(OUTPUT_DATA)
   with(analysis_env, {
-    withProgress(message = "Preparing Oncoprint data…", {
+    withProgress(message = if (include_patient_table) "Preparing patient table…" else "Preparing Oncoprint data…", {
       req(input$gene_group_analysis, input$patho)
       Data_case_target = Data_case()
       reports <- Data_report()
@@ -53,9 +53,9 @@ oncoprint_logic <- function(include_patient_table = FALSE) {
         dplyr::arrange(Tumor_Sample_Barcode, Hugo_Symbol, amino.acid.change)
       incProgress(1 / 8)
 
+      filters <- case_summary_filters(input, Data_case_raw())
+      filters[["Variant scope"]] <- if (input$patho == "Only pathogenic muts") "Pathogenic variants only" else "All variants"
       if (prepare_cohort) {
-        filters <- case_summary_filters(input, Data_case_raw())
-        filters[["Variant scope"]] <- if (input$patho == "Only pathogenic muts") "Pathogenic variants only" else "All variants"
         OUTPUT_DATA$oncoprint_cohort <- list(count = nrow(Data_oncoprint), filters = filters)
         OUTPUT_DATA$oncoprint_age_cutoff <- input$mid_age
         OUTPUT_DATA$oncoprint_Data_oncoprint <- Data_oncoprint
@@ -261,22 +261,61 @@ oncoprint_logic <- function(include_patient_table = FALSE) {
       new_names <- str_replace_all(colnames(Data_case_target_table), replacements)
       colnames(Data_case_target_table) <- new_names
       OUTPUT_DATA$oncoprint_Data_case_target_table = Data_case_target_table
+      OUTPUT_DATA$patient_table_cohort <- list(
+        count = dplyr::n_distinct(Data_case_target_table$ID),
+        filters = filters
+      )
       incProgress(1 / 30)
     })
   })
   rm(analysis_env)
 }
 
-output$download_mutation_data = downloadHandler(
+output$patient_table_selection <- renderUI({
+  cohort_overview(OUTPUT_DATA$patient_table_cohort)
+})
+
+output$patient_table_download <- renderUI({
+  cohort <- req(OUTPUT_DATA$patient_table_cohort)
+  if (cohort$count > 0L) {
+    actionButton(
+      "show_download_confirm", "Download cohort CSV",
+      icon = icon("download"), class = "btn-primary",
+      onclick = "confirmDownload('download_mutation_data', 'FELIS downloaded raw data in Table of clinical and mutation information per patient tab')"
+    )
+  }
+})
+
+output$download_mutation_data <- downloadHandler(
   filename = "table_mutation_data.csv",
   content = function(file) {
-    req(OUTPUT_DATA$oncoprint_Data_case_target_table)
-    write_excel_csv(OUTPUT_DATA$oncoprint_Data_case_target_table, file)
+    data <- req(OUTPUT_DATA$oncoprint_Data_case_target_table)
+    req(nrow(data) > 0L)
+    readr::write_excel_csv(data, file)
   }
 )
-output$table_patient = DT::renderDataTable(server = TRUE,{
-  req(OUTPUT_DATA$oncoprint_Data_case_target_table)
-  create_datatable_with_confirm(OUTPUT_DATA$oncoprint_Data_case_target_table, "FELIS downloaded raw data in Table of clinical and mutation information per patient tab")
+shiny::outputOptions(output, "download_mutation_data", suspendWhenHidden = FALSE)
+
+output$table_patient <- DT::renderDataTable(server = TRUE, {
+  data <- req(OUTPUT_DATA$oncoprint_Data_case_target_table)
+  req(nrow(data) > 0L)
+  create_datatable_with_confirm(
+    data,
+    "FELIS downloaded raw data in Table of clinical and mutation information per patient tab",
+    page_length = 25L,
+    scroll_y = "52vh",
+    buttons = c("excel", "copy"),
+    button_labels = c(excel = "Excel (current page)", copy = "Copy current page"),
+    table_options = list(
+      lengthMenu = c(25, 50, 100, 250),
+      dom = "<'patient-table-toolbar'fl>rt<'patient-table-footer'ipB>",
+      language = list(
+        search = "Search all columns",
+        searchPlaceholder = "Case ID, diagnosis, or variant",
+        lengthMenu = "Show _MENU_ rows"
+      )
+    )
+  )
 })
 
 oncoprint_gene_rank <- reactive({

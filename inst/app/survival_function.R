@@ -1354,7 +1354,9 @@ create_datatable_with_confirm <- function(data,
                                             csv = "Please manage according to the personal information handling rules\\n=================================\\nPlease comply with the contents of the Agreement on Utilization of C-CAT Data and the service specification conformity disclosure of/for C-CAT Research-Use Portal site, and handle it properly.\\n=================================\\nBe careful not to leave the downloaded file on your computer",
                                             excel = "Please manage according to the personal information handling rules\\n=================================\\nPlease comply with the contents of the Agreement on Utilization of C-CAT Data and the service specification conformity disclosure of/for C-CAT Research-Use Portal site, and handle it properly.\\n=================================\\nBe careful not to leave the downloaded file on your computer",
                                             copy = "Please manage according to the personal information handling rules\\n=================================\\nPlease comply with the contents of the Agreement on Utilization of C-CAT Data and the service specification conformity disclosure of/for C-CAT Research-Use Portal site, and handle it properly.\\n=================================\\nBe careful not to leave the downloaded file on your computer"
-                                          )) {
+                                          ),
+                                          button_labels = c(csv = "CSV", excel = "Excel", copy = "Copy"),
+                                          table_options = list()) {
 
   # message をJSに安全に渡す（JSONとしてエスケープされた文字列）
   # 例: "FELIS CSV download about case summary"
@@ -1382,7 +1384,7 @@ create_datatable_with_confirm <- function(data,
   if ("csv" %in% buttons) {
     button_configs <- append(button_configs, list(list(
       extend = 'csv',
-      text = 'CSV',
+      text = button_labels[["csv"]],
       action = DT::JS(paste0("
         function(e, dt, node, config) {
           // 1. 確認ダイアログを表示
@@ -1402,7 +1404,7 @@ create_datatable_with_confirm <- function(data,
   if ("excel" %in% buttons) {
     button_configs <- append(button_configs, list(list(
       extend = 'excel',
-      text = 'Excel',
+      text = button_labels[["excel"]],
       action = DT::JS(paste0("
         function(e, dt, node, config) {
           // 1. 確認ダイアログを表示
@@ -1422,7 +1424,7 @@ create_datatable_with_confirm <- function(data,
   if ("copy" %in% buttons) {
     button_configs <- append(button_configs, list(list(
       extend = 'copy',
-      text = 'Copy',
+      text = button_labels[["copy"]],
       action = DT::JS(paste0("
         function(e, dt, node, config) {
           // 1. 確認ダイアログを表示
@@ -1439,19 +1441,17 @@ create_datatable_with_confirm <- function(data,
     )))
   }
 
-  DT::datatable(data,
-                filter = 'top',
-                extensions = c('Buttons'),
-                options = list(
-                  pageLength = page_length,
-                  lengthMenu = c(100, 500, 1000, nrow(data)),
-                  scrollX = TRUE,
-                  scrollY = scroll_y,
-                  scrollCollapse = TRUE,
-                  dom = "Blfrtip",
-                  buttons = button_configs
-                  # initComplete は使いません
-                ))
+  options <- list(
+    pageLength = page_length,
+    lengthMenu = c(100, 500, 1000, nrow(data)),
+    scrollX = TRUE,
+    scrollY = scroll_y,
+    scrollCollapse = TRUE,
+    dom = "Blfrtip",
+    buttons = button_configs
+  )
+  DT::datatable(data, filter = "top", extensions = "Buttons",
+                options = utils::modifyList(options, table_options))
 }
 
 

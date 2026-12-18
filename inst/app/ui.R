@@ -1232,18 +1232,68 @@ ui <- dashboardPage(
             tags$a(href = "https://github.com/VivianBailey/Mutplot", "Mutplot"), "(PMID: 31091262).")
         )
       ),
-      tabItem(tabName = "Tableofclinicalandmutationinformationperpatient",
-              DT::dataTableOutput("table_patient"),
-              hr(),
-              actionButton('show_download_confirm', 'Download all mutation data',
-                           icon = icon("download"),
-                           onclick = "confirmDownload('download_mutation_data', 'FELIS downloaded raw data in Table of clinical and mutation information per patient tab')",
-                           class = "btn-primary"),
-
-              # 非表示のダウンロードボタン
-              div(style = "visibility:hidden; position:absolute;",
-                  downloadButton('download_mutation_data', 'Hidden Download')
+      tabItem(
+        tabName = "Tableofclinicalandmutationinformationperpatient",
+        div(
+          class = "felis-case-summary felis-patient-table",
+          tags$style(HTML("
+            .felis-patient-table { max-width: 1460px; }
+            .felis-patient-table .patient-table-actions,
+            .felis-patient-table .patient-table-toolbar,
+            .felis-patient-table .patient-table-footer {
+              display: flex;
+              align-items: center;
+              justify-content: space-between;
+              flex-wrap: wrap;
+              gap: 8px 16px;
+            }
+            .felis-patient-table .patient-table-actions { margin: 0 0 4px; }
+            .felis-patient-table .patient-table-guide summary { cursor: pointer; font-weight: 600; }
+            .felis-patient-table .patient-table-guide ul { margin: 8px 0 0; padding-left: 20px; }
+            .felis-patient-table .patient-table-grid {
+              background: white;
+              border: 1px solid var(--summary-line);
+              border-radius: 9px;
+              padding: 14px;
+            }
+            .felis-patient-table .patient-table-toolbar label { margin-bottom: 0; }
+            .felis-patient-table .patient-table-toolbar input {
+              width: min(230px, 100%);
+              margin-left: 6px;
+            }
+            .felis-patient-table .patient-table-toolbar > div,
+            .felis-patient-table .patient-table-footer > div { margin: 0; float: none; }
+            .felis-patient-table .patient-table-footer { margin-top: 8px; }
+            .felis-patient-table .patient-table-grid th { background: #f4f8f8; }
+            .felis-patient-table .patient-table-grid td { max-width: 25rem; overflow-wrap: anywhere; }
+          ")),
+          div(
+            class = "case-summary-heading",
+            h2("Clinical and mutation data per patient"),
+            actionButton("patient_table_edit_settings", "Back to Settings", icon = icon("arrow-left"))
+          ),
+          uiOutput("patient_table_selection"),
+          div(
+            class = "case-summary-controls",
+            div(
+              class = "patient-table-actions",
+              h3("Search and download"),
+              uiOutput("patient_table_download")
+            ),
+            tags$details(
+              class = "patient-table-guide",
+              tags$summary("How to search and export"),
+              tags$ul(
+                lang = "ja",
+                tags$li("「Search all columns」では症例ID、診断名、変異表記など、表に含まれる値を全列から検索できます。列見出し直下の入力欄では列ごとに絞り込めます。"),
+                tags$li("「Download cohort CSV」は、Settingsの条件に一致した全症例を出力します。表内の検索や現在のページはCSVの出力範囲に影響しません。"),
+                tags$li("「Excel (current page)」と「Copy current page」は、現在のページに表示されている行が対象です。")
               )
+            )
+          ),
+          div(class = "patient-table-grid", DT::dataTableOutput("table_patient")),
+          downloadButton("download_mutation_data", "Download cohort CSV", class = "hidden")
+        )
       ),
       tabItem(tabName = "Mutualexclusivity",
               strong("Figure for probability"),

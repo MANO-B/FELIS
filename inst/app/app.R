@@ -137,6 +137,9 @@ server <- function(input, output, session) {
   observeEvent(input$lolliplot_edit_settings, {
     updateTabItems(session, "tabs", selected = "Setting")
   })
+  observeEvent(input$patient_table_edit_settings, {
+    updateTabItems(session, "tabs", selected = "Setting")
+  })
   observeEvent(input$tabs, {
     if (input$tabs == "Setting") {
       analysis_env <- new.env()
