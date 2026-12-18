@@ -1,7 +1,35 @@
+guess_case_encoding <- function(path) {
+  if (tolower(tools::file_ext(path)) == "zip") {
+    encoding <- tryCatch({
+      members <- utils::unzip(path, list = TRUE)$Name
+      if (length(members) == 1L && !endsWith(members, "/")) {
+        connection <- unz(path, members, open = "rb")
+        on.exit(close(connection), add = TRUE)
+
+        # Use the same 10,000-line sample without inflating the full ZIP entry.
+        sample_lines <- 10000L
+        sample_limit <- 16L * 1024L * 1024L
+        sample_bytes <- readBin(connection, "raw", n = sample_limit)
+        if (length(sample_bytes) < sample_limit ||
+            sum(sample_bytes == as.raw(10L)) >= sample_lines) {
+          sample_path <- tempfile(fileext = ".csv")
+          on.exit(unlink(sample_path), add = TRUE)
+          writeBin(sample_bytes, sample_path)
+          guess_encoding(sample_path, n_max = sample_lines)
+        }
+      }
+    }, warning = function(w) NULL, error = function(e) NULL)
+    if (!is.null(encoding) && nrow(encoding) > 0L) {
+      return(encoding)
+    }
+  }
+  guess_encoding(path)
+}
+
 Data_case_raw_pre =  reactive({
   withProgress(message = "Clinical csv files loading.", {
     req(input$clinical_files)
-    Encode = guess_encoding(input$clinical_files[[1, 'datapath']])[[1]][[1]]
+    Encode = guess_case_encoding(input$clinical_files[[1, 'datapath']])[[1]][[1]]
     if(Encode == "Shift_JIS"){
       Encode = "CP932"
     }
@@ -192,8 +220,10 @@ Data_case_raw_pre =  reactive({
                            症例.EP後副作用情報.CTCAEv5.0名称英語 = col_character(),
                            症例.EP後副作用情報.CTCAEv5.0最悪Grade.名称. = col_character(),
                            .default = col_guess()
-                         )) %>%
-      dplyr::filter(!C.CAT調査結果.基本項目.ハッシュID %in% ID_exclude)
+                         ))
+    if (length(ID_exclude) > 0L) {
+      clin_tmp <- dplyr::filter(clin_tmp, !C.CAT調査結果.基本項目.ハッシュID %in% ID_exclude)
+    }
     incProgress(1 / 4)
     clin_tmp = data.table(clin_tmp)
     Lymph_met_ID = unique((clin_tmp %>% dplyr::filter(
