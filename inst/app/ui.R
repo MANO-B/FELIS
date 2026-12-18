@@ -73,7 +73,7 @@ ui <- dashboardPage(
                hr(),
                p("Figures"),
                menuSubItem("Oncoprint", tabName = "Oncoprint", icon = icon("angle-right")),
-               menuSubItem("Lolliplot for the selected gene", tabName = "Lolliplotfortheselectedgene", icon = icon("angle-right")),
+               menuSubItem("Lollipop plot", tabName = "Lolliplotfortheselectedgene", icon = icon("angle-right")),
                p("Downloadable table"),
                menuSubItem("Table of clinical and mutation information per patient", tabName = "Tableofclinicalandmutationinformationperpatient", icon = icon("angle-right")),
                hr()
@@ -1184,18 +1184,53 @@ ui <- dashboardPage(
           div(class = "oncoprint-plot", plotOutput("figure_oncoprint", height = "1000px", width = "1000px"))
         )
       ),
-      tabItem(tabName = "Lolliplotfortheselectedgene",
-              htmlOutput("select_lolliplot_gene"),
-              htmlOutput("select_lolliplot_no"),
-              hr(),
-              girafeOutput('figure_lolliplot2',
-                           height = "500px",
-                           width = "1500px"),
-              hr(),
-              h6("Figure. Frequency of oncogenic mutations in the selected gene. The most frequent oncogenic mutations are shown with amino acid change."),
-              h6("Mutplot by Zhang W, PMID:31091262. If error occurs, correct 'source/UniPlot.txt'."),
-              h6("Protein structure source: Uniprot"),
-              HTML("<p>Github for Mutplot. <a href='https://github.com/VivianBailey/Mutplot'>Link for the website</a></p>")
+      tabItem(
+        tabName = "Lolliplotfortheselectedgene",
+        div(
+          class = "felis-case-summary felis-lolliplot",
+          tags$style(HTML("
+            .felis-lolliplot .lolliplot-metrics {
+              display: flex;
+              flex-wrap: wrap;
+              gap: 12px 28px;
+              margin: 14px 0;
+            }
+            .felis-lolliplot .lolliplot-metrics dt { font-size: 13px; }
+            .felis-lolliplot .lolliplot-metrics dd { font-size: 22px; font-weight: 650; }
+            .felis-lolliplot .lolliplot-plot { padding: 12px; }
+          ")),
+          div(
+            class = "case-summary-heading",
+            h2("Lollipop plot"),
+            actionButton("lolliplot_edit_settings", "Back to Settings", icon = icon("arrow-left"))
+          ),
+          uiOutput("lolliplot_selection"),
+          div(
+            class = "case-summary-controls",
+            h3("Plot options"),
+            fluidRow(
+              column(6, htmlOutputWithPopover(
+                "select_lolliplot_gene",
+                "遺伝子の選択",
+                tags$span(lang = "ja",
+                          "現在の絞り込み条件で、アミノ酸位置を表示できる変異を持つ遺伝子が選べます。初期表示はその変異の出現回数が最も多い遺伝子です。"),
+                trigger = "click", helpLabel = "Help with gene selection"
+              )),
+              column(6, htmlOutputWithPopover(
+                "select_lolliplot_no",
+                "ラベルを表示する基準",
+                tags$span(lang = "ja",
+                          "この回数以上の変異を強調し、アミノ酸変化のラベルを表示します。基準未満の変異も点で表示されます。"),
+                trigger = "click", helpLabel = "Help with variant labels"
+              ))
+            )
+          ),
+          uiOutput("lolliplot_gene_counts"),
+          div(class = "case-summary-table lolliplot-plot", girafeOutput("figure_lolliplot2", width = "100%")),
+          p(class = "case-summary-note",
+            "Protein features from UniProt. Plot adapted from",
+            tags$a(href = "https://github.com/VivianBailey/Mutplot", "Mutplot"), "(PMID: 31091262).")
+        )
       ),
       tabItem(tabName = "Tableofclinicalandmutationinformationperpatient",
               DT::dataTableOutput("table_patient"),

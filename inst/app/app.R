@@ -107,6 +107,7 @@ server <- function(input, output, session) {
   source_app("reload.R")
   source_app("summary_base.R")
   source_app("oncoprint.R")
+  source_app("lolliplot.R")
   source_app("mutually_exclusive.R")
   source_app("mut_subtype.R")
   source_app("custering_analysis.R")
@@ -131,6 +132,9 @@ server <- function(input, output, session) {
     updateTabItems(session, "tabs", selected = "Setting")
   })
   observeEvent(input$oncoprint_edit_settings, {
+    updateTabItems(session, "tabs", selected = "Setting")
+  })
+  observeEvent(input$lolliplot_edit_settings, {
     updateTabItems(session, "tabs", selected = "Setting")
   })
   observeEvent(input$tabs, {

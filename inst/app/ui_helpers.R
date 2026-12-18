@@ -337,34 +337,20 @@ output$select_drug_multi_gene = renderUI({
                                            decreasing = T)))[1:5],
               multiple = TRUE)
 })
-output$select_lolliplot_gene = renderUI({
-  candidate = sort(unique(c(Data_report_raw()$Hugo_Symbol,
-                            paste0(input$special_gene, "_", input$special_gene_mutation_1_name),
-                            paste0(input$special_gene, "_", input$special_gene_mutation_2_name),
-                            paste0(input$special_gene, "_NOS"))))
-  candidate = candidate[!candidate %in% c("", "_", "_NOS", paste0(input$special_gene, "_"))]
-  candidate = candidate[!is.na(candidate)]
-  candidate = candidate[!candidate %in% c("TMB", "MSI")]
-  gene_candidate = unique(names(sort(table(Data_report_raw()$Hugo_Symbol),
-                                     decreasing = T)))
-  gene_candidate = gene_candidate[gene_candidate %in% candidate]
-  gene_candidate = gene_candidate[!gene_candidate %in% c("TMB", "MSI")]
-
-  pickerInput("lolliplot_gene", "Gene for lolliplot",
-              options = list(`live-search`=TRUE),
-              choices = candidate,
-              selected = gene_candidate[1],
-              multiple = FALSE)
+output$select_lolliplot_gene <- renderUI({
+  by_gene <- lolliplot_cohort_variants()$by_gene
+  if (!length(by_gene)) return(p("No genes with plottable variants."))
+  candidate <- sort(names(by_gene))
+  selected <- isolate(input$lolliplot_gene)
+  if (!length(selected) || !selected %in% candidate) selected <- names(by_gene)[which.max(lengths(by_gene))]
+  pickerInput("lolliplot_gene", "Gene",
+              choices = candidate, selected = selected,
+              options = list(`live-search` = TRUE))
 })
-output$select_lolliplot_no = renderUI({
-  tmp = Data_case_raw() %>% dplyr::distinct(C.CAT調査結果.基本項目.ハッシュID, 症例.基本情報.年齢)
-  sliderInput(inputId = "lolliplot_no", label = "Threshold mutation count for lolliplot",
-              value = 5,
-              min = 1,
-              max = 500,
-              step = 1)
+output$select_lolliplot_no <- renderUI({
+  sliderInput("lolliplot_no", "Minimum count for labels",
+              value = 5, min = 1, max = 500, step = 1, ticks = FALSE)
 })
-
 
 output$select_gene_group_1 = renderUI({
   req(input$gene)
