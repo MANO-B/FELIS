@@ -499,9 +499,13 @@ if (CCAT_FLAG & file.exists(file.path(app_dir, "source", "drug_data_whole.qs")))
         mixed_patients <- intersect(dated$patient, undated$patient)
         if (length(mixed_patients) > 0L) {
           mixed_dated <- dated[patient %in% mixed_patients]
-          dated_lines <- split(mixed_dated$line, mixed_dated$patient)
+          # Index by patient number to avoid a name search for each group.
+          dated_lines <- vector("list", max(mixed_patients))
+          dated_lines[mixed_patients] <- split(
+            mixed_dated$line, factor(mixed_dated$patient, levels = mixed_patients)
+          )
           undated[patient %in% mixed_patients, position := {
-            patient_lines <- dated_lines[[as.character(.BY$patient)]]
+            patient_lines <- dated_lines[[.BY$patient]]
             position + vapply(line, function(treatment_line) {
               same_line <- which(patient_lines == treatment_line)
               if (length(same_line) > 0L) {

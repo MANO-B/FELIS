@@ -278,14 +278,12 @@ Data_report_raw = reactive({
     Data_MAF$TMB[is.na(Data_MAF$TMB)] <- 0
 
     # TMBレポート行の作成
-
-    # TMBレポート行の作成
     Data_report_TMB = Data_MAF %>%
       dplyr::filter(Hugo_Symbol == "TMB") %>%
       dplyr::distinct(Tumor_Sample_Barcode, .keep_all = TRUE) %>%
       dplyr::mutate(
-        Evidence_level = ifelse(TMB >= input$TMB_threshold, "F", ""),
-        amino.acid.change = ifelse(TMB >= input$TMB_threshold, "high", "")
+        Evidence_level = dplyr::if_else(TMB >= input$TMB_threshold, "F", ""),
+        amino.acid.change = dplyr::if_else(TMB >= input$TMB_threshold, "high", "")
       )
 
     # TMB-highに対するEvidence level Aの行を追加

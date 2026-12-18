@@ -263,32 +263,27 @@ Data_case_raw_pre =  reactive({
     }
     incProgress(1 / 4)
     clin_tmp = data.table(clin_tmp)
-    Lymph_met_ID = unique((clin_tmp %>% dplyr::filter(
-      症例.がん種情報.登録時転移部位.名称. %in% c("リンパ節", "リンパ節/リンパ管")))$C.CAT調査結果.基本項目.ハッシュID)
-    Brain_met_ID = unique((clin_tmp %>% dplyr::filter(
-      症例.がん種情報.登録時転移部位.名称. %in% c("脳", "中枢神経系")))$C.CAT調査結果.基本項目.ハッシュID)
-    Lung_met_ID = unique((clin_tmp %>% dplyr::filter(
-      症例.がん種情報.登録時転移部位.名称. %in% c("肺")))$C.CAT調査結果.基本項目.ハッシュID)
-    Bone_met_ID = unique((clin_tmp %>% dplyr::filter(
-      症例.がん種情報.登録時転移部位.名称. %in% c("骨髄", "骨")))$C.CAT調査結果.基本項目.ハッシュID)
-    Liver_met_ID = unique((clin_tmp %>% dplyr::filter(
-      症例.がん種情報.登録時転移部位.名称. %in% c("肝")))$C.CAT調査結果.基本項目.ハッシュID)
-    Other_met_ID = unique((clin_tmp %>% dplyr::filter(
-      !症例.がん種情報.登録時転移部位.名称. %in%
-        c("リンパ節", "リンパ節/リンパ管", "脳", "中枢神経系", "肺", "骨髄", "骨", "肝", "")))$C.CAT調査結果.基本項目.ハッシュID)
-    Not_brain_bone_liver_met_ID = unique((clin_tmp %>% dplyr::filter(
-      !症例.がん種情報.登録時転移部位.名称. %in%
-        c("脳", "中枢神経系", "骨髄", "骨", "肝", "")))$C.CAT調査結果.基本項目.ハッシュID)
-    EP_option_ID = unique((clin_tmp %>% dplyr::filter(
-      症例.EP後レジメン情報.EPの結果新たな治療薬の選択肢が提示された.名称. == "はい"))$C.CAT調査結果.基本項目.ハッシュID)
-    EP_treat_ID = unique((clin_tmp %>% dplyr::filter(
-      症例.EP後レジメン情報.提示された治療薬を投与した.名称. == "投与した"))$C.CAT調査結果.基本項目.ハッシュID)
-    EP_treat_data = clin_tmp %>%
-      dplyr::filter(症例.EP後レジメン情報.提示された治療薬を投与した.名称. == "投与した") %>%
-      dplyr::select(C.CAT調査結果.基本項目.ハッシュID, 症例.EP後レジメン情報.投与開始日) %>%
-      dplyr::arrange(症例.EP後レジメン情報.投与開始日) %>%
-      dplyr::distinct(C.CAT調査結果.基本項目.ハッシュID,.keep_all = T)
-    colnames(EP_treat_data) = c("C.CAT調査結果.基本項目.ハッシュID", "EP_treat_date")
+    case_ids <- clin_tmp$C.CAT調査結果.基本項目.ハッシュID
+    metastasis_sites <- clin_tmp$症例.がん種情報.登録時転移部位.名称.
+    Lymph_met_ID <- unique(case_ids[metastasis_sites %in% c("リンパ節", "リンパ節/リンパ管")])
+    Brain_met_ID <- unique(case_ids[metastasis_sites %in% c("脳", "中枢神経系")])
+    Lung_met_ID <- unique(case_ids[metastasis_sites %in% "肺"])
+    Bone_met_ID <- unique(case_ids[metastasis_sites %in% c("骨髄", "骨")])
+    Liver_met_ID <- unique(case_ids[metastasis_sites %in% "肝"])
+    Other_met_ID <- unique(case_ids[!metastasis_sites %in%
+      c("リンパ節", "リンパ節/リンパ管", "脳", "中枢神経系", "肺", "骨髄", "骨", "肝", "")])
+    Not_brain_bone_liver_met_ID <- unique(case_ids[!metastasis_sites %in%
+      c("脳", "中枢神経系", "骨髄", "骨", "肝", "")])
+    ep_option_rows <- clin_tmp$症例.EP後レジメン情報.EPの結果新たな治療薬の選択肢が提示された.名称. %in% "はい"
+    EP_option_ID <- unique(case_ids[ep_option_rows])
+    ep_treat_rows <- clin_tmp$症例.EP後レジメン情報.提示された治療薬を投与した.名称. %in% "投与した"
+    EP_treat_data <- clin_tmp[ep_treat_rows, .(
+      C.CAT調査結果.基本項目.ハッシュID,
+      EP_treat_date = 症例.EP後レジメン情報.投与開始日
+    )] %>%
+      dplyr::arrange(EP_treat_date) %>%
+      dplyr::distinct(C.CAT調査結果.基本項目.ハッシュID, .keep_all = TRUE)
+    EP_treat_ID <- EP_treat_data$C.CAT調査結果.基本項目.ハッシュID
     # Define column names
     id_col     <- "C.CAT調査結果.基本項目.ハッシュID"
     reason_col <- "症例.EP後レジメン情報.提示された治療薬を投与しなかった理由.名称."
@@ -302,8 +297,7 @@ Data_case_raw_pre =  reactive({
       # Otherwise, return v (it will be recycled to all rows in the group).
       if (is.na(v)) x else v
     }, by = id_col, .SDcols = reason_col]
-    clin_tmp = clin_tmp %>%
-      left_join(EP_treat_data, by="C.CAT調査結果.基本項目.ハッシュID")
+    clin_tmp$EP_treat_date <- EP_treat_data$EP_treat_date[match(case_ids, EP_treat_ID)]
     histology <- clin_tmp[, .(
       organ = 症例.基本情報.がん種.OncoTree.LEVEL1.,
       label = 症例.基本情報.がん種.OncoTree..名称.
@@ -709,7 +703,6 @@ Data_case_raw_pre =  reactive({
       )
     }
     incProgress(1 / 4)
-    case_ids <- clin_tmp$C.CAT調査結果.基本項目.ハッシュID
     registration_dates <- clin_tmp %>%
       dplyr::select(C.CAT調査結果.基本項目.ハッシュID, 症例.管理情報.登録日) %>%
       dplyr::arrange(desc(症例.管理情報.登録日)) %>%
