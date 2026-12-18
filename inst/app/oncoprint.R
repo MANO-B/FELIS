@@ -3,7 +3,7 @@ oncoprint_logic <- function(include_patient_table = FALSE) {
   prepare_cohort <- is.null(OUTPUT_DATA$oncoprint_Data_oncoprint)
   if (prepare_cohort) clear_reactive_data(OUTPUT_DATA)
   with(analysis_env, {
-    withProgress(message = "Oncoprint のデータを準備しています…", {
+    withProgress(message = "Preparing Oncoprint data…", {
       req(input$gene_group_analysis, input$patho)
       Data_case_target = Data_case()
       reports <- Data_report()
@@ -55,7 +55,7 @@ oncoprint_logic <- function(include_patient_table = FALSE) {
 
       if (prepare_cohort) {
         filters <- case_summary_filters(input, Data_case_raw())
-        filters[["変異の対象"]] <- if (input$patho == "Only pathogenic muts") "病的変異のみ" else "すべての変異"
+        filters[["Variant scope"]] <- if (input$patho == "Only pathogenic muts") "Pathogenic variants only" else "All variants"
         OUTPUT_DATA$oncoprint_cohort <- list(count = nrow(Data_oncoprint), filters = filters)
         OUTPUT_DATA$oncoprint_age_cutoff <- input$mid_age
         OUTPUT_DATA$oncoprint_Data_oncoprint <- Data_oncoprint
@@ -497,15 +497,15 @@ oncoprint_case_order <- function(mutations) {
 oncoprint_plot_data <- reactive({
   cases <- oncoprint_sampled_cases()
   genes <- oncoprint_ordered_genes()
-  validate(need(nrow(cases) > 0L, "条件に一致する症例がありません。"),
-           need(length(genes) > 0L, "この条件で表示できる遺伝子変異がありません。"))
+  validate(need(nrow(cases) > 0L, "No cases match these filters."),
+           need(length(genes) > 0L, "No gene alterations are available for these filters."))
   ids <- cases$C.CAT調査結果.基本項目.ハッシュID
   maf <- OUTPUT_DATA$oncoprint_Data_MAF_target %>%
     dplyr::filter(Tumor_Sample_Barcode %in% ids, Variant_Classification %in% names(color_mut))
   tmb <- maf$TMB[match(ids, maf$Tumor_Sample_Barcode)]
   tmb[is.na(tmb)] <- 0
   mutations <- oncoprint_mutation_matrices(maf, ids, genes, names(color_mut))
-  validate(need(length(mutations) > 0L, "描画に使う症例と遺伝子の組み合わせに、表示できる変異がありません。"))
+  validate(need(length(mutations) > 0L, "No alterations were found for the plotted cases and selected genes."))
   list(cases = cases, tmb = tmb, mutations = mutations, case_order = oncoprint_case_order(mutations))
 })
 
@@ -516,7 +516,7 @@ output$figure_oncoprint <- renderPlot({
   Data_TMB <- plot_data$tmb
   column_title <- sprintf("Oncoprint (%s cases)", format(nrow(Data_oncoprint), big.mark = ",", trim = TRUE))
   mid_age <- OUTPUT_DATA$oncoprint_age_cutoff
-  withProgress(message = "Oncoprint を描画しています…", {
+  withProgress(message = "Drawing Oncoprint…", {
     colPal3 <- colorRampPalette(brewer.pal(11, "Spectral"))
     anno_diag = Data_oncoprint$症例.基本情報.がん種.OncoTree.
     anno_age = Data_oncoprint$YoungOld
@@ -681,13 +681,13 @@ output$figure_oncoprint <- renderPlot({
 
 output$dynamic_order <- renderUI({
   display_genes <- oncoprint_display_genes()
-  if (!length(display_genes)) return(p("この条件で選べる遺伝子がありません。"))
+  if (!length(display_genes)) return(p("No genes are available for these filters."))
   genes <- isolate(oncoprint_ordered_genes())
   tagList(
     p(class = "oncoprint-help",
-      sprintf("表示 %d / %d 遺伝子。左からの順が図の上からの順になります。",
-              length(genes), length(oncoprint_gene_rank())),
-      "ドラッグするか、遺伝子を選んで矢印キーで移動できます。"),
+      sprintf("%d / %d genes shown", length(genes), length(oncoprint_gene_rank()))),
+    p(class = "oncoprint-help", lang = "ja",
+      "左からの順が図の上からの順になります。ドラッグするか、遺伝子を選んで左右の矢印キーで移動できます。"),
     div(class = "oncoprint-genes",
         lapply(genes, function(gene) tags$button(type = "button", draggable = "true", gene)))
   )

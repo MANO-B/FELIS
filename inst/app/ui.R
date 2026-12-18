@@ -5,7 +5,7 @@ settings_card <- function(title, description, ...) {
     div(
       class = "settings-card",
       h4(title),
-      if (!is.null(description)) p(class = "settings-description", description),
+      if (!is.null(description)) p(class = "settings-description", lang = "ja", description),
       ...
     )
   )
@@ -21,7 +21,7 @@ settings_step <- function(id, number, title, description, ...) {
       span(class = "settings-step-number", `aria-hidden` = "true", number),
       div(
         h3(id = paste0(id, "-title"), title),
-        p(description)
+        p(lang = "ja", description)
       )
     ),
     ...
@@ -524,17 +524,17 @@ ui <- dashboardPage(
             class = "settings-intro",
             h2("Analysis settings"),
             if (CCAT_FLAG) {
-              p("前処理済みのC-CAT全症例データから、解析する対象を選べます。")
+              p(lang = "ja", "前処理済みのC-CAT全症例データから、解析する対象を選べます。")
             } else {
-              p("ローカルでは、最初に既存データを選ぶか、症例・レポートファイルを読み込みます。")
+              p(lang = "ja", "ローカルでは、最初に既存データを選ぶか、症例・レポートファイルを読み込みます。")
             },
             tags$nav(
-              `aria-label` = "解析設定の手順",
+              `aria-label` = "Analysis workflow",
               tags$ol(
                 class = "settings-workflow",
-                tags$li(tags$a(href = "#settings-cohort", span("1"), "対象症例を選ぶ")),
-                tags$li(tags$a(href = "#settings-options", span("2"), "解析条件を調整")),
-                tags$li(tags$a(href = "#settings-results", span("3"), "結果を確認する"))
+                tags$li(tags$a(href = "#settings-cohort", span("1"), "Select cases")),
+                tags$li(tags$a(href = "#settings-options", span("2"), "Set analysis options")),
+                tags$li(tags$a(href = "#settings-results", span("3"), "Review results"))
               )
             )
           ),
@@ -553,8 +553,8 @@ ui <- dashboardPage(
                     collapsed = TRUE,
                     width = 6,
 
-                    tags$h5("解析対象の症例・遺伝子変異リストをインポートします"),
-                    tags$ul(
+                    tags$h5("Case and variant data"),
+                    tags$ul(lang = "ja",
                       tags$li("Analyze with new dataset をNoにすると全症例、または前回解析症例があれば取り込まれます"),
                       tags$li("Yesにすると、アップロードしたCSVファイルをインポートします")
                     )
@@ -621,7 +621,7 @@ ui <- dashboardPage(
             )
           },
           settings_step(
-            "settings-cohort", 1, "対象症例を選ぶ",
+            "settings-cohort", 1, "Select cases",
             "まず臓器・組織型を選び、必要に応じて臨床条件で絞り込みます。全症例を確認する場合は初期設定のまま進みます。",
             fluidRow(
               settings_card(
@@ -643,14 +643,14 @@ ui <- dashboardPage(
                   column(6, htmlOutput("select_smoking"))
                 ),
                 p(
-                  class = "settings-description",
+                  class = "settings-description", lang = "ja",
                   "「Unknown」と登録された症例を含めたい場合は、該当項目の「Unknown」を選択したままにします。"
                 )
               )
             )
           ),
           settings_step(
-            "settings-options", 2, "解析条件を調整する",
+            "settings-options", 2, "Set analysis options",
             "注目遺伝子や結果のまとめ方を変える場合に設定します。初期設定で進む場合は手順3へ進みます。",
             fluidRow(
               settings_card(
@@ -662,7 +662,7 @@ ui <- dashboardPage(
                 htmlOutput("select_gene_group_analysis"),
                 h4(class = "settings-subheading", "Variant groups within one gene"),
                 p(
-                  class = "settings-description",
+                  class = "settings-description", lang = "ja",
                   "遺伝子を1つ選び、同じホットスポットやドメインなど、まとめて解析する変異を指定します。"
                 ),
                 htmlOutput("select_special_gene"),
@@ -679,12 +679,12 @@ ui <- dashboardPage(
                 htmlOutput("select_histology_detail"),
                 htmlOutput("select_minimum_pts"),
                 p(
-                  class = "settings-description",
+                  class = "settings-description", lang = "ja",
                   "詳細組織型を使う場合、指定した最小症例数に満たない組織型は、対応するOncoTree臓器グループにまとめられます。"
                 ),
                 htmlOutput("select_mid_age"),
                 p(
-                  class = "settings-description",
+                  class = "settings-description", lang = "ja",
                   "ここで指定する年齢は群分けの境界です。対象年齢を絞り込む場合は、Clinical filtersの年齢範囲を変更します。"
                 ),
                 htmlOutput("select_TMB_threshold"),
@@ -696,7 +696,7 @@ ui <- dashboardPage(
             )
           ),
           settings_step(
-            "settings-results", 3, "結果を確認する",
+            "settings-results", 3, "Review results",
             "Case summaryで対象症例を確認し、続けてサイドバーのResultsから目的の解析を開きます。",
             div(
               class = "settings-results",
@@ -715,7 +715,7 @@ ui <- dashboardPage(
               span(class = "settings-advanced-icon", `aria-hidden` = "true", icon("angle-right")),
               span(
                 span(class = "settings-advanced-label", "Advanced settings"),
-                span(class = "settings-advanced-description", "組織型グループ、クラスタリング、生存解析など")
+                span(class = "settings-advanced-description", lang = "ja", "組織型グループ、クラスタリング、生存解析など")
               )
             ),
             div(
@@ -1029,12 +1029,12 @@ ui <- dashboardPage(
           div(
             class = "case-summary-heading",
             h2("Case summary"),
-            actionButton("case_summary_edit_settings", "Settingsに戻る", icon = icon("arrow-left"))
+            actionButton("case_summary_edit_settings", "Back to Settings", icon = icon("arrow-left"))
           ),
           uiOutput("case_summary_selection"),
           div(
             class = "case-summary-controls",
-            h3("集計表の表示設定"),
+            h3("Summary table options"),
             fluidRow(
               column(4,
                      htmlOutput("select_table_summary"),
@@ -1043,7 +1043,7 @@ ui <- dashboardPage(
               column(4,
                      htmlOutput("select_table_summary_no"),
                      htmlOutput("select_table_summary_layout")),
-              column(4, actionButton("summary_base_reload", "集計を更新", icon = icon("rotate-right")))
+              column(4, actionButton("summary_base_reload", "Refresh summary", icon = icon("rotate-right")))
             )
           ),
           div(class = "case-summary-table", gt_output("table_summary_1")),
@@ -1133,35 +1133,52 @@ ui <- dashboardPage(
           div(
             class = "case-summary-heading",
             h2("Oncoprint"),
-            actionButton("oncoprint_edit_settings", "Settingsに戻る", icon = icon("arrow-left"))
+            actionButton("oncoprint_edit_settings", "Back to Settings", icon = icon("arrow-left"))
           ),
           uiOutput("oncoprint_selection"),
           div(
             class = "oncoprint-controls",
             div(
               class = "oncoprint-card",
-              h3("表示する遺伝子"),
+              h3("Gene selection"),
               uiOutput("select_oncoprint_gene_no"),
-              uiOutput("select_oncoprint_gene"),
-              p(class = "oncoprint-help", "指定した遺伝子を優先し、残りの表示枠は変異頻度順で埋めます。")
+              htmlOutputWithPopover(
+                "select_oncoprint_gene",
+                "表示する遺伝子",
+                tags$span(lang = "ja", "指定した遺伝子を優先し、残りの表示枠は変異頻度順で埋めます。"),
+                trigger = "click",
+                helpLabel = "Help with gene selection"
+              )
             ),
             div(
               class = "oncoprint-card",
-              h3("症例の並び順（横軸）"),
-              uiOutput("select_oncoprint_option"),
-              p(class = "oncoprint-help", "変異パターンでは上の遺伝子から順に、変異がある症例を左へ並べます。年齢区分では若年群、転移の有無では転移ありを先に表示します。")
+              h3("Case order (columns)"),
+              htmlOutputWithPopover(
+                "select_oncoprint_option",
+                "症例の並び順",
+                tags$span(lang = "ja",
+                          "変異パターンでは上の遺伝子から順に、変異がある症例を左へ並べます。年齢区分では若年群、転移の有無では転移ありを先に表示します。"),
+                trigger = "click",
+                helpLabel = "Help with case order"
+              )
             ),
             div(
               class = "oncoprint-card",
-              h3("描画する症例"),
-              uiOutput("select_oncoprint_max_samples"),
-              p(class = "oncoprint-help", "対象が上限を超える場合は無作為に抽出します。上限の適用や再抽出にはボタンを押してください。"),
-              actionButton("oncoprint_reload", "描画する症例を更新", icon = icon("refresh"))
+              h3("Case sampling"),
+              htmlOutputWithPopover(
+                "select_oncoprint_max_samples",
+                "症例の抽出",
+                tags$span(lang = "ja",
+                          "対象が上限を超える場合は無作為に抽出します。上限の適用や再抽出には「Update plotted cases」を押してください。"),
+                trigger = "click",
+                helpLabel = "Help with case sampling"
+              ),
+              actionButton("oncoprint_reload", "Update plotted cases", icon = icon("refresh"))
             )
           ),
           tags$details(
             class = "oncoprint-card oncoprint-rows",
-            tags$summary("遺伝子の並び順（縦軸）を調整"),
+            tags$summary("Reorder genes (rows)"),
             uiOutput("dynamic_order")
           ),
           div(class = "oncoprint-plot", plotOutput("figure_oncoprint", height = "1000px", width = "1000px"))
@@ -1796,7 +1813,7 @@ ui <- dashboardPage(
 
                 tags$summary(
                   style = "font-weight: bold; font-size: 16px; cursor: pointer; color: #2c3e50; outline: none;",
-                  icon("circle-info"), " この解析手法について（クリックして詳細を表示）"
+                  icon("circle-info"), " About this analysis"
                 ),
 
                 tags$div(

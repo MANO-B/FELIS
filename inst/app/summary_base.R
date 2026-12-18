@@ -17,33 +17,33 @@ case_summary_filters <- function(input, cases) {
   case_ages <- cases$症例.基本情報.年齢
   age_label <- if (length(ages) == 2L &&
                     (all(is.na(case_ages)) || any(ages != range(case_ages, na.rm = TRUE)))) {
-    paste0(ages[1L], "〜", ages[2L], "歳")
+    sprintf("%s–%s years", ages[1L], ages[2L])
   }
   years <- if (length(input$year) > 0L) {
     as.POSIXlt(as.Date(cases$症例.管理情報.登録日))$year + 1900L
   }
   mutation_filter <- switch(
     if (length(input$gene_group_analysis)) input$gene_group_analysis else "",
-    "Only cases with mutations in the gene set are analyzed" = "変異ありの症例のみ",
-    "Only cases without mutations in the gene set are analyzed" = "変異なしの症例のみ"
+    "Only cases with mutations in the gene set are analyzed" = "Cases with mutations in the gene set",
+    "Only cases without mutations in the gene set are analyzed" = "Cases without mutations in the gene set"
   )
 
   filters <- list(
-    "臓器グループ" = selected_values(input$organ, organs),
-    "詳細組織型" = selected_values(input$histology, histologies),
-    "性別" = selected_values(input$sex, cases$症例.基本情報.性別.名称.),
-    "年齢" = age_label,
-    "検査パネル" = selected_values(input$panel, cases$症例.検体情報.パネル.名称.),
-    "C-CAT登録年" = selected_values(input$year, years),
-    "診断時ステージ" = selected_values(input$stage, cases$症例.背景情報.初回治療前のステージ分類.名称.),
+    "Organ group" = selected_values(input$organ, organs),
+    "Histology" = selected_values(input$histology, histologies),
+    "Sex" = selected_values(input$sex, cases$症例.基本情報.性別.名称.),
+    "Age" = age_label,
+    "Test panel" = selected_values(input$panel, cases$症例.検体情報.パネル.名称.),
+    "C-CAT registration year" = selected_values(input$year, years),
+    "Stage at diagnosis" = selected_values(input$stage, cases$症例.背景情報.初回治療前のステージ分類.名称.),
     "ECOG PS" = selected_values(input$PS, cases$症例.背景情報.ECOG.PS.名称.),
-    "喫煙歴" = selected_values(input$smoking, cases$症例.背景情報.喫煙歴有無.名称.)
+    "Smoking history" = selected_values(input$smoking, cases$症例.背景情報.喫煙歴有無.名称.)
   )
   if (length(mutation_filter) > 0L) {
-    genes <- if (length(input$gene) > 0L) input$gene else "遺伝子セット未選択"
-    filters[["遺伝子変異"]] <- c(mutation_filter, as.character(genes))
+    genes <- if (length(input$gene) > 0L) input$gene else "No gene set selected"
+    filters[["Mutation-based case selection"]] <- c(mutation_filter, as.character(genes))
     if (identical(input$patho, "Only pathogenic muts")) {
-      filters[["変異の対象"]] <- "病的変異のみ"
+      filters[["Variant scope"]] <- "Pathogenic variants only"
     }
   }
   Filter(length, filters)
@@ -51,16 +51,16 @@ case_summary_filters <- function(input, cases) {
 
 cohort_overview <- function(cohort, sampled_count = NULL) {
   if (is.null(cohort)) {
-    return(p(class = "case-summary-pending", "集計後に、対象症例数と絞り込み条件を表示します。"))
+    return(p(class = "case-summary-pending", "Case counts and filters will appear when the results are ready."))
   }
 
   filter_item <- function(label, values) {
     displayed <- if (length(values) <= 4L) {
-      paste(values, collapse = "、")
+      paste(values, collapse = ", ")
     } else {
       tags$details(
-        tags$summary(paste0(paste(head(values, 3L), collapse = "、"), " ほか", length(values) - 3L, "件")),
-        div(class = "case-summary-filter-values", paste(values, collapse = "、"))
+        tags$summary(paste0(paste(head(values, 3L), collapse = ", "), ", and ", length(values) - 3L, " more")),
+        div(class = "case-summary-filter-values", paste(values, collapse = ", "))
       )
     }
     div(class = "case-summary-filter", tags$dt(label), tags$dd(displayed))
@@ -70,24 +70,24 @@ cohort_overview <- function(cohort, sampled_count = NULL) {
     `aria-live` = "polite",
     div(
       class = "case-summary-count",
-      span("対象症例数"),
+      span("Selected cases"),
       strong(format(cohort$count, big.mark = ",", scientific = FALSE, trim = TRUE)),
       if (is.null(sampled_count)) {
-        span("症例IDごとに1件")
+        span("One entry per case ID")
       } else {
-        span(sprintf("描画用に %s 症例を無作為抽出", format(sampled_count, big.mark = ",", trim = TRUE)))
+        span(sprintf("%s cases randomly sampled for the plot", format(sampled_count, big.mark = ",", trim = TRUE)))
       }
     ),
     div(
       class = "case-summary-filters",
-      h3("適用した絞り込み条件"),
+      h3("Applied filters"),
       if (length(cohort$filters) > 0L) {
         tags$dl(Map(filter_item, names(cohort$filters), cohort$filters))
       } else {
-        p("追加の絞り込みなし")
+        p("No additional filters")
       },
       if (cohort$count == 0L) {
-        p(class = "case-summary-empty", "条件に一致する症例がありません。Settingsで条件を見直してください。")
+        p(class = "case-summary-empty", "No cases match these filters. Adjust the filters in Settings.")
       }
     )
   )

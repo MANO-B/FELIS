@@ -316,7 +316,7 @@ output$select_gene = renderUI({
 })
 output$select_oncoprint_gene = renderUI({
   candidate <- sort(oncoprint_gene_rank())
-  pickerInput("oncoprint_gene", "優先表示する遺伝子（任意）",
+  pickerInput("oncoprint_gene", "Priority genes (optional)",
               candidate,
               selected = intersect(isolate(input$oncoprint_gene), candidate),
               options = list(`live-search` = TRUE),
@@ -451,7 +451,7 @@ output$select_oncoprint_gene_no = renderUI({
   available <- max(1L, length(oncoprint_gene_rank()))
   selected <- isolate(input$oncoprint_gene_no)
   if (is.null(selected) || !is.finite(selected)) selected <- GENE_NO_THRESHOLD
-  numericInput("oncoprint_gene_no", "表示する遺伝子数",
+  numericInput("oncoprint_gene_no", "Number of genes",
                value = max(1L, min(selected, available)),
                min = 1L, max = available, step = 1L)
 })
@@ -460,17 +460,16 @@ output$select_oncoprint_gene_no = renderUI({
 output$select_patho = renderUI({
   radioButtons(
     "patho", "Variants for analysis",
-    choices = c("Only pathogenic muts", "All muts"),
-    #selected = "All muts")
+    choices = c("Pathogenic variants only" = "Only pathogenic muts", "All variants" = "All muts"),
     selected = "Only pathogenic muts")
 })
 output$select_oncoprint_option = renderUI({
   radioButtons(
-    "oncoprint_option", "並べ替えの基準",
-    choices = c("変異パターン" = "Sort by mutation frequency",
-                "がん種（OncoTree）" = "Sort by pathology",
-                "年齢区分" = "Sort by age",
-                "CGP検査時の転移の有無" = "Sort by metastasis status at CGP"),
+    "oncoprint_option", "Sort cases by",
+    choices = c("Alteration pattern" = "Sort by mutation frequency",
+                "Cancer type (OncoTree)" = "Sort by pathology",
+                "Age group" = "Sort by age",
+                "Metastasis status at CGP" = "Sort by metastasis status at CGP"),
     selected = "Sort by mutation frequency")
 })
 output$select_target_line = renderUI({
@@ -782,7 +781,7 @@ output$select_figure_Drug_Bayes_max_samples = renderUI({
                step = 1000)
 })
 output$select_oncoprint_max_samples = renderUI({
-  numericInput("oncoprint_max_samples", "描画する症例数の上限",
+  numericInput("oncoprint_max_samples", "Maximum plotted cases",
                value = 5000,
                min = 5000,
                max = 200000,

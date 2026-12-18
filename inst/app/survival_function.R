@@ -1520,7 +1520,8 @@ htmlOutputWithPopover <- function(outputId,
                                   popoverContent,
                                   helpId = NULL,
                                   placement = "top",
-                                  trigger = "hover") {
+                                  trigger = "hover",
+                                  helpLabel = "Help") {
 
   if (is.null(helpId)) {
     helpId <- paste0("help_", outputId)
@@ -1537,6 +1538,7 @@ htmlOutputWithPopover <- function(outputId,
         ),
         div(style = "flex-shrink: 0; width: 20px; height: 20px; margin-top: 2px;",
             actionButton(helpId, "",
+                         `aria-label` = helpLabel,
                          icon = icon("question-circle"),
                          style = "border: none; background: transparent; color: #3c8dbc; width: 18px; height: 18px; padding: 0; font-size: 13px;")
         )
