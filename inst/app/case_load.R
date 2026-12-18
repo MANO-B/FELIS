@@ -26,6 +26,44 @@ guess_case_encoding <- function(path) {
   guess_encoding(path)
 }
 
+read_case_csv <- function(..., encoding) {
+  if (identical(encoding, "CP932") && readr::edition_get() >= 2L) {
+    decode <- function(values) {
+      Encoding(values) <- "bytes"
+      decoded <- iconv(values, from = "CP932", to = "UTF-8")
+      if (any(is.na(decoded) & !is.na(values))) {
+        stop("CSV text could not be decoded as CP932")
+      }
+      decoded
+    }
+
+    parsed <- tryCatch({
+      # readr's UTF-8 parser leaves the field bytes available for decoding.
+      data <- read_csv(
+        ...,
+        locale = locale(encoding = "UTF-8"),
+        name_repair = function(values) make.names(decode(values)),
+        lazy = FALSE
+      )
+      if (nrow(readr::problems(data)) == 0L) {
+        for (column in seq_along(data)) {
+          values <- data[[column]]
+          if (is.character(values)) {
+            distinct <- unique(values)
+            data[[column]] <- decode(distinct)[match(values, distinct)]
+          }
+        }
+        data
+      }
+    }, error = function(e) NULL, warning = function(w) NULL)
+    if (!is.null(parsed)) {
+      return(parsed)
+    }
+  }
+
+  read_csv(..., locale = locale(encoding = encoding), name_repair = make.names)
+}
+
 Data_case_raw_pre =  reactive({
   withProgress(message = "Clinical csv files loading.", {
     req(input$clinical_files)
@@ -33,13 +71,12 @@ Data_case_raw_pre =  reactive({
     if(Encode == "Shift_JIS"){
       Encode = "CP932"
     }
-    clin_tmp <- read_csv(col_names = TRUE,
+    clin_tmp <- read_case_csv(col_names = TRUE,
                          file = input$clinical_files$datapath,
-                         locale = locale(encoding=Encode),
+                         encoding = Encode,
                          num_threads=max(1, parallel::detectCores() - 1, na.rm = TRUE),
                          progress=FALSE,
                          show_col_types=FALSE,
-                         name_repair=make.names,
                          col_select = c(
                            C.CAT調査結果.基本項目.ハッシュID,
                            症例.基本情報.年齢,
