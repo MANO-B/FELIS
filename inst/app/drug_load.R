@@ -537,44 +537,63 @@ if (CCAT_FLAG & file.exists(file.path(app_dir, "source", "drug_data_whole.qs")))
           grade <- ifelse(grade_is_empty, "AE (-)", grades)
           Data_drug_unique[[soc]] <- ifelse(is.na(grade), "AE (-)", grades)
         }
-        # Drugを整理
-        Data_drug_clean <- Data_drug %>%
-          dplyr::select(ID, レジメン, 治療ライン数値, 投与開始日, Drug) %>%
-          filter(!is.na(Drug) & Drug !="") %>%
-          group_by(ID, レジメン, 治療ライン数値, 投与開始日) %>%
-          summarise(Drug = paste(sort(unique(Drug)), collapse = ","), .groups = "drop")
+        regimen_keys <- c("ID", "レジメン", "治療ライン数値", "投与開始日")
+        regimen_columns <- c("Drug", "Adverse_effect", "Overall_AE_grage", "副作用発症日")
+        regimen_data <- Data_drug %>%
+          dplyr::select(dplyr::all_of(c(regimen_keys, regimen_columns))) %>%
+          as.data.table()
+
+        # Rank grades in the same order as the original descending dplyr sort.
+        grade_levels <- regimen_data %>%
+          dplyr::distinct(Overall_AE_grage) %>%
+          dplyr::filter(!is.na(Overall_AE_grage) & Overall_AE_grage != "") %>%
+          dplyr::arrange(dplyr::desc(Overall_AE_grage)) %>%
+          dplyr::pull(Overall_AE_grage)
+        onset_dates <- sort(unique(regimen_data$副作用発症日))
+        regimen_data[, `:=`(
+          grade_rank = match(Overall_AE_grage, grade_levels, nomatch = length(grade_levels) + 1L),
+          onset_rank = match(副作用発症日, onset_dates, nomatch = length(onset_dates) + 1L),
+          has_adverse_effect = Adverse_effect %in% "AE (+)"
+        )]
+
+        regimen_data[, regimen_id := .GRP, by = regimen_keys]
+        summaries <- if (nrow(regimen_data) > 0L) {
+          regimen_data[, .(
+            grade_rank = min(grade_rank),
+            onset_rank = min(onset_rank),
+            has_adverse_effect = max(has_adverse_effect)
+          ), by = regimen_id]
+        } else {
+          regimen_data[, .(regimen_id, grade_rank, onset_rank, has_adverse_effect)]
+        }
+
+        # Only regimens with multiple distinct drug names need sorting and concatenation.
+        drug_pairs <- unique(regimen_data[!is.na(Drug) & Drug != "", .(regimen_id, Drug)])
+        drug_names <- drug_pairs$Drug[match(summaries$regimen_id, drug_pairs$regimen_id)]
+        combination_ids <- unique(drug_pairs$regimen_id[duplicated(drug_pairs$regimen_id)])
+        if (length(combination_ids) > 0L) {
+          combinations <- drug_pairs[regimen_id %in% combination_ids, .(
+            Drug = paste(sort(Drug), collapse = ",")
+          ), by = regimen_id]
+          drug_names[match(combinations$regimen_id, summaries$regimen_id)] <- combinations$Drug
+        }
+
+        first_rows <- match(summaries$regimen_id, regimen_data$regimen_id)
+        regimen_summary <- regimen_data[first_rows, ..regimen_keys]
+        regimen_summary[, `:=`(
+          Drug = drug_names,
+          Adverse_effect = ifelse(summaries$has_adverse_effect, "AE (+)", NA_character_),
+          Overall_AE_grage = grade_levels[summaries$grade_rank],
+          副作用発症日 = onset_dates[summaries$onset_rank]
+        )]
         Data_drug_unique <- Data_drug_unique %>%
-          dplyr::select(-Drug) %>%
-          left_join(Data_drug_clean, by = c("ID", "レジメン", "治療ライン数値", "投与開始日")) %>%
-          dplyr::mutate(Drug = ifelse(Drug == "", NA, Drug))
-        # AEの有無を整理
-        Data_drug_clean <- Data_drug %>%
-          dplyr::select(ID, レジメン, 治療ライン数値, 投与開始日, Adverse_effect) %>%
-          filter(!is.na(Adverse_effect) & Adverse_effect =="AE (+)") %>%
-          distinct(ID, レジメン, 治療ライン数値, 投与開始日, .keep_all = T)
-        Data_drug_unique <- Data_drug_unique %>%
-          dplyr::select(-Adverse_effect) %>%
-          left_join(Data_drug_clean, by = c("ID", "レジメン", "治療ライン数値", "投与開始日")) %>%
-          dplyr::mutate(Adverse_effect = ifelse(is.na(Adverse_effect), "AE (-)", Adverse_effect))
-        # 最高Gradeを整理
-        Data_drug_clean <- Data_drug %>%
-          dplyr::select(ID, レジメン, 治療ライン数値, 投与開始日, Overall_AE_grage) %>%
-          filter(!is.na(Overall_AE_grage) & Overall_AE_grage !="") %>%
-          dplyr::arrange(desc(Overall_AE_grage)) %>%
-          distinct(ID, レジメン, 治療ライン数値, 投与開始日, .keep_all = T)
-        Data_drug_unique <- Data_drug_unique %>%
-          dplyr::select(-Overall_AE_grage) %>%
-          left_join(Data_drug_clean, by = c("ID", "レジメン", "治療ライン数値", "投与開始日")) %>%
-          dplyr::mutate(Overall_AE_grage = ifelse(Overall_AE_grage == "", NA, Overall_AE_grage))
-        # 副作用発症日を整理
-        Data_drug_clean <- Data_drug %>%
-          dplyr::select(ID, レジメン, 治療ライン数値, 投与開始日, 副作用発症日) %>%
-          dplyr::filter(!is.na(副作用発症日)) %>%
-          dplyr::arrange(副作用発症日) %>%
-          dplyr::distinct(ID, レジメン, 治療ライン数値, 投与開始日, .keep_all = T)
-        Data_drug_unique = Data_drug_unique %>% dplyr::select(-副作用発症日)
-        Data_drug_unique <- Data_drug_unique %>%
-          left_join(Data_drug_clean, by = c("ID", "レジメン", "治療ライン数値", "投与開始日"))
+          dplyr::select(-dplyr::all_of(regimen_columns)) %>%
+          dplyr::left_join(regimen_summary, by = regimen_keys) %>%
+          dplyr::mutate(
+            Drug = ifelse(Drug == "", NA, Drug),
+            Adverse_effect = ifelse(is.na(Adverse_effect), "AE (-)", Adverse_effect),
+            Overall_AE_grage = ifelse(Overall_AE_grage == "", NA, Overall_AE_grage)
+          )
         setDT(Data_drug_unique)
         # 結合とTTNT計算を一度に実行
         Data_drug <- as.data.table(Data_drug_unique[, TTNT := as.numeric(shift(投与開始日, type = "lead") - 投与開始日), by = ID])
