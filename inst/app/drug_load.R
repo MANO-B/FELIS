@@ -420,64 +420,6 @@ if (CCAT_FLAG & file.exists(file.path(app_dir, "source", "drug_data_whole.qs")))
               TRUE ~ TTE
             )
           )
-        reorder_treatment_fast <- function(df) {
-          dt <- as.data.table(df)
-
-          # 日付の有無でフラグを設定
-          dt[, has_date := !is.na(投与開始日)]
-
-          # 日付あり・なしで分離
-          dt_with_date <- dt[has_date == TRUE]
-          dt_no_date <- dt[has_date == FALSE]
-
-          # 日付ありデータを投与開始日でソート
-          if (nrow(dt_with_date) > 0) {
-            setorder(dt_with_date, 投与開始日)
-          }
-
-          # 日付なしデータを治療ライン数値でソート
-          if (nrow(dt_no_date) > 0) {
-            setorder(dt_no_date, 治療ライン数値)
-          }
-
-          if (nrow(dt_no_date) == 0) {
-            # 日付なしデータがない場合
-            result <- dt_with_date
-          } else if (nrow(dt_with_date) == 0) {
-            # 日付ありデータがない場合
-            result <- dt_no_date
-          } else {
-            # 両方ある場合の高速マージ
-            # 各日付なしレコードの挿入位置を計算
-            insert_positions <- sapply(dt_no_date$治療ライン数値, function(line) {
-              same_line_pos <- which(dt_with_date$治療ライン数値 == line)
-              if (length(same_line_pos) > 0) {
-                return(max(same_line_pos))
-              } else {
-                lower_pos <- which(dt_with_date$治療ライン数値 < line)
-                return(if (length(lower_pos) > 0) max(lower_pos) else 0)
-              }
-            })
-
-            # 挿入位置に基づいてソート順を決定
-            dt_no_date[, insert_pos := insert_positions]
-            dt_no_date[, sort_key := insert_pos + seq_len(nrow(dt_no_date)) / 1000]
-            dt_with_date[, sort_key := seq_len(nrow(dt_with_date))]
-
-            # 結合してソート
-            result <- rbindlist(list(dt_with_date, dt_no_date), fill = TRUE)
-            setorder(result, sort_key)
-          }
-          # CTx_lineを設定
-          result[, CTx_line := seq_len(.N)]
-          # 存在する列のみを削除
-          cols_to_remove <- intersect(names(result), c("has_date", "insert_pos", "sort_key"))
-          if (length(cols_to_remove) > 0) {
-            result[, (cols_to_remove) := NULL]
-          }
-          return(as.data.frame(result))
-        }
-
         # Classification function
         classify_ae <- function(ae_term, rules) {
           ae_lower <- tolower(ae_term)
@@ -537,28 +479,63 @@ if (CCAT_FLAG & file.exists(file.path(app_dir, "source", "drug_data_whole.qs")))
             ),
             Overall_AE_grage = 副作用Grade
           )
-        # 全体に適用（IDごと）
         Data_drug_unique <- Data_drug %>%
-          dplyr::distinct(ID, レジメン, 治療ライン数値, 投与開始日, .keep_all = T) %>%
-          group_split(ID) %>%
-          map_df(reorder_treatment_fast) %>%
-          ungroup()
-        for (soc in names(classification_rules)) {
-          # Drugを整形したData_drug
-          Data_drug_clean <- Data_drug %>%
-            dplyr::select(ID, レジメン, 治療ライン数値, 投与開始日, CTCAE, 副作用Grade) %>%
-            dplyr::filter(!is.na(CTCAE)) %>%
-            dplyr::filter(CTCAE == soc) %>%
-            dplyr::arrange(desc(副作用Grade)) %>%
-            dplyr::distinct(ID, レジメン, 治療ライン数値, 投与開始日, CTCAE,.keep_all = T)
-          Data_drug_clean[[soc]] = Data_drug_clean$副作用Grade
-          Data_drug_clean = Data_drug_clean %>%
-            dplyr::select(-副作用Grade)
-          # 左結合してDrug列を追加
-          Data_drug_unique <- Data_drug_unique %>%
-            left_join(Data_drug_clean, by = c("ID", "レジメン", "治療ライン数値", "投与開始日", "CTCAE"))
-          Data_drug_unique[[soc]] = ifelse(Data_drug_unique[[soc]] == "", "AE (-)", Data_drug_clean[[soc]])
-          Data_drug_unique[[soc]] = ifelse(is.na(Data_drug_unique[[soc]]), "AE (-)", Data_drug_clean[[soc]])
+          dplyr::distinct(ID, レジメン, 治療ライン数値, 投与開始日, .keep_all = TRUE)
+
+        # Order row indices rather than copying the treatment table for each patient.
+        treatment_rows <- data.table(
+          row_index = seq_len(nrow(Data_drug_unique)),
+          patient = dplyr::group_indices(dplyr::group_by(Data_drug_unique, ID)),
+          start_date = Data_drug_unique$投与開始日,
+          line = Data_drug_unique$治療ライン数値
+        )
+        dated <- treatment_rows[!is.na(start_date)]
+        undated <- treatment_rows[is.na(start_date)]
+        setorder(dated, patient, start_date)
+        setorder(undated, patient, line)
+        dated[, position := seq_len(.N), by = patient]
+        undated[, position := seq_len(.N) / 1000, by = patient]
+
+        mixed_patients <- intersect(dated$patient, undated$patient)
+        if (length(mixed_patients) > 0L) {
+          mixed_dated <- dated[patient %in% mixed_patients]
+          dated_lines <- split(mixed_dated$line, mixed_dated$patient)
+          undated[patient %in% mixed_patients, position := {
+            patient_lines <- dated_lines[[as.character(.BY$patient)]]
+            position + vapply(line, function(treatment_line) {
+              same_line <- which(patient_lines == treatment_line)
+              if (length(same_line) > 0L) {
+                return(max(same_line))
+              }
+              max(c(0L, which(patient_lines < treatment_line)))
+            }, integer(1))
+          }, by = patient]
+        }
+
+        treatment_rows <- rbindlist(list(dated, undated))
+        setorder(treatment_rows, patient, position)
+        treatment_rows[, treatment_line := seq_len(.N), by = patient]
+        Data_drug_unique <- dplyr::as_tibble(Data_drug_unique)[treatment_rows$row_index, ]
+        Data_drug_unique$CTx_line <- treatment_rows$treatment_line
+
+        treatment_keys <- c("ID", "レジメン", "治療ライン数値", "投与開始日", "CTCAE")
+        ae_systems <- names(classification_rules)
+        ae_grades <- Data_drug %>%
+          dplyr::select(dplyr::all_of(treatment_keys), 副作用Grade) %>%
+          dplyr::filter(CTCAE %in% ae_systems) %>%
+          dplyr::arrange(desc(副作用Grade)) %>%
+          dplyr::distinct(dplyr::across(dplyr::all_of(treatment_keys)), .keep_all = TRUE)
+        matched_grades <- Data_drug_unique %>%
+          dplyr::select(dplyr::all_of(treatment_keys)) %>%
+          dplyr::left_join(ae_grades, by = treatment_keys)
+        grades_by_system <- split(ae_grades$副作用Grade, factor(ae_grades$CTCAE, levels = ae_systems))
+        for (soc in ae_systems) {
+          matched <- matched_grades$CTCAE %in% soc
+          grade_is_empty <- ifelse(matched, matched_grades$副作用Grade == "", NA)
+          # Preserve the category-specific grade recycling used in existing QS outputs.
+          grades <- grades_by_system[[soc]]
+          grade <- ifelse(grade_is_empty, "AE (-)", grades)
+          Data_drug_unique[[soc]] <- ifelse(is.na(grade), "AE (-)", grades)
         }
         # Drugを整理
         Data_drug_clean <- Data_drug %>%
@@ -613,6 +590,12 @@ if (CCAT_FLAG & file.exists(file.path(app_dir, "source", "drug_data_whole.qs")))
           )
         ) %>%
           dplyr::select(-副作用名称, -CTCAE)
+        # Match the original row bind's automatic row names and QS attribute order.
+        drug_attributes <- attributes(Data_drug)
+        drug_attributes <- drug_attributes[c("row.names", setdiff(names(drug_attributes), "row.names"))]
+        drug_attributes[["row.names"]] <- .set_row_names(nrow(Data_drug))
+        attributes(Data_drug) <- drug_attributes
+        setalloccol(Data_drug)
         incProgress(1 / 4)
         if(ENV_ != "server")
           QS_SAVE(nthreads = max(1, parallel::detectCores() - 1, na.rm = TRUE), Data_drug, file=file.path(tempdir(), "drug_data.qs"))
