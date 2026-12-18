@@ -10,11 +10,11 @@ observeEvent(input$CGP_benefit_analysis_reload, {
   CGP_benefit_analysis_logic()
 })
 
-# 中間に反応制御用の reactive trigger を用意
-oncoprint_trigger <- reactiveVal(0)
-oncoprint_trigger_2 <- reactive(req((input$oncoprint_option)))
+oncoprint_sampling <- reactiveVal(list(limit = 5000L))
 observeEvent(input$oncoprint_reload, {
-  oncoprint_trigger(oncoprint_trigger() + 1)
+  limit <- input$oncoprint_max_samples
+  req(length(limit) == 1L, is.finite(limit), limit >= 5000, limit <= 200000, limit == floor(limit))
+  oncoprint_sampling(list(limit = as.integer(limit), request = input$oncoprint_reload))
 })
 
 # 中間に反応制御用の reactive trigger を用意

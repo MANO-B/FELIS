@@ -49,8 +49,7 @@ case_summary_filters <- function(input, cases) {
   Filter(length, filters)
 }
 
-output$case_summary_selection <- shiny::renderUI({
-  cohort <- OUTPUT_DATA$case_summary_cohort
+cohort_overview <- function(cohort, sampled_count = NULL) {
   if (is.null(cohort)) {
     return(p(class = "case-summary-pending", "集計後に、対象症例数と絞り込み条件を表示します。"))
   }
@@ -73,7 +72,11 @@ output$case_summary_selection <- shiny::renderUI({
       class = "case-summary-count",
       span("対象症例数"),
       strong(format(cohort$count, big.mark = ",", scientific = FALSE, trim = TRUE)),
-      span("症例IDごとに1件")
+      if (is.null(sampled_count)) {
+        span("症例IDごとに1件")
+      } else {
+        span(sprintf("描画用に %s 症例を無作為抽出", format(sampled_count, big.mark = ",", trim = TRUE)))
+      }
     ),
     div(
       class = "case-summary-filters",
@@ -88,6 +91,10 @@ output$case_summary_selection <- shiny::renderUI({
       }
     )
   )
+}
+
+output$case_summary_selection <- shiny::renderUI({
+  cohort_overview(OUTPUT_DATA$case_summary_cohort)
 })
 
 summary_base_logic <- function() {

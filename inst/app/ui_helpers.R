@@ -315,15 +315,11 @@ output$select_gene = renderUI({
               multiple = TRUE)
 })
 output$select_oncoprint_gene = renderUI({
-  candidate = sort(unique(c(Data_report_raw()$Hugo_Symbol,
-                            paste0(input$special_gene, "_", input$special_gene_mutation_1_name),
-                            paste0(input$special_gene, "_", input$special_gene_mutation_2_name),
-                            paste0(input$special_gene, "_NOS"))))
-  candidate = candidate[!candidate %in% c("", "_", "_NOS", paste0(input$special_gene, "_"))]
-  candidate = candidate[!is.na(candidate)]
-  pickerInput("oncoprint_gene", "Genes to be preferentially displayed",
+  candidate <- sort(oncoprint_gene_rank())
+  pickerInput("oncoprint_gene", "優先表示する遺伝子（任意）",
               candidate,
-              options = list(`actions-box` = TRUE, `live-search`=TRUE),
+              selected = intersect(isolate(input$oncoprint_gene), candidate),
+              options = list(`live-search` = TRUE),
               multiple = TRUE)
 })
 output$select_drug_multi_gene = renderUI({
@@ -452,11 +448,12 @@ output$select_gene_no = renderUI({
                step = 1)
 })
 output$select_oncoprint_gene_no = renderUI({
-  numericInput(inputId = "oncoprint_gene_no", label = "Gene number for oncoprint",
-               value = min(GENE_NO_THRESHOLD, length(sort(unique(Data_report_raw()$Hugo_Symbol)))),
-               min = max(1, length(input$gene)),
-               max = length(sort(unique(Data_report_raw()$Hugo_Symbol))),
-               step = 1)
+  available <- max(1L, length(oncoprint_gene_rank()))
+  selected <- isolate(input$oncoprint_gene_no)
+  if (is.null(selected) || !is.finite(selected)) selected <- GENE_NO_THRESHOLD
+  numericInput("oncoprint_gene_no", "表示する遺伝子数",
+               value = max(1L, min(selected, available)),
+               min = 1L, max = available, step = 1L)
 })
 
 
@@ -469,8 +466,11 @@ output$select_patho = renderUI({
 })
 output$select_oncoprint_option = renderUI({
   radioButtons(
-    "oncoprint_option", "Oncoprint setting",
-    choices = c("Sort by mutation frequency", "Sort by pathology", "Sort by age", "Sort by metastasis status at CGP"),
+    "oncoprint_option", "並べ替えの基準",
+    choices = c("変異パターン" = "Sort by mutation frequency",
+                "がん種（OncoTree）" = "Sort by pathology",
+                "年齢区分" = "Sort by age",
+                "CGP検査時の転移の有無" = "Sort by metastasis status at CGP"),
     selected = "Sort by mutation frequency")
 })
 output$select_target_line = renderUI({
@@ -782,7 +782,7 @@ output$select_figure_Drug_Bayes_max_samples = renderUI({
                step = 1000)
 })
 output$select_oncoprint_max_samples = renderUI({
-  numericInput("oncoprint_max_samples", "Max oncoplot cases",
+  numericInput("oncoprint_max_samples", "描画する症例数の上限",
                value = 5000,
                min = 5000,
                max = 200000,

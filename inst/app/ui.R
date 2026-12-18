@@ -1056,38 +1056,116 @@ ui <- dashboardPage(
                   "data for research."))
         )
       ),
-      tabItem(tabName = "Oncoprint",
-              h6("Figure. Recurrent oncogenic mutations in selected cases. The 30 genes with the highest frequency of oncogenic mutations are shown. Mutational landscapes were created using ComplexHeatmap package for R."),
-              fluidRow(
-                column(4,
-                       htmlOutput("select_oncoprint_option")),
-                column(4,
-                       htmlOutputWithPopover(
-                         "select_oncoprint_gene_no",
-                         "表示遺伝子数",
-                         "下部で遺伝子の並び順を指定してください"
-                       ),
-                       htmlOutputWithPopover(
-                         "select_oncoprint_max_samples",
-                         "表示対象症例数",
-                         "症例数が多い場合、表示の高速化のためサンプリングして描画します"
-                       ),
-                       htmlOutput("select_oncoprint_gene")
-                ),
-                column(4,
-                       strong("Click button after setting modification"),
-                       br(),
-                       actionButton("oncoprint_reload", "Reload")
-                )
-              ),
-              hr(),
-              plotOutput('figure_oncoprint',
-                         height = "1000px",
-                         width = "1000px"),
-              hr(),
-              wellPanel(
-                uiOutput("dynamic_order")
-              )
+      tabItem(
+        tabName = "Oncoprint",
+        div(
+          class = "felis-case-summary felis-oncoprint",
+          tags$style(HTML("
+            .felis-oncoprint .oncoprint-controls {
+              display: grid;
+              grid-template-columns: repeat(3, minmax(0, 1fr));
+              gap: 20px;
+              margin: 16px 0;
+            }
+            .felis-oncoprint .oncoprint-card {
+              background: white;
+              border: 1px solid var(--summary-line);
+              border-radius: 10px;
+              min-width: 0;
+              padding: 16px;
+            }
+            .felis-oncoprint .oncoprint-help {
+              color: var(--summary-muted);
+              font-size: 13px;
+              margin: 6px 0 10px;
+            }
+            .felis-oncoprint .oncoprint-card .form-group { margin-bottom: 10px; }
+            .felis-oncoprint .oncoprint-rows > summary {
+              font-weight: 650;
+              cursor: pointer;
+            }
+            .felis-oncoprint .oncoprint-genes { display: flex; flex-wrap: wrap; gap: 6px; }
+            .felis-oncoprint .oncoprint-genes button {
+              background: #ecf6f4;
+              border: 1px solid #c4dfd9;
+              border-radius: 6px;
+              color: var(--summary-accent);
+              cursor: grab;
+              padding: 4px 9px;
+            }
+            .felis-oncoprint .oncoprint-plot { margin-top: 16px; overflow-x: auto; }
+            @media (max-width: 900px) {
+              .felis-oncoprint .oncoprint-controls { grid-template-columns: 1fr; gap: 10px; }
+            }
+          ")),
+          tags$script(HTML("
+            $(document).on('dragstart dragover drop dragend keydown', '.oncoprint-genes button', function(event) {
+              const list = this.parentNode;
+              const transfer = event.originalEvent.dataTransfer;
+              if (event.type === 'dragstart') {
+                this.dataset.dragging = 'true';
+                transfer.effectAllowed = 'move';
+                transfer.setData('text/plain', this.textContent);
+              } else if (event.type === 'dragover') {
+                if (list.querySelector('[data-dragging]')) event.preventDefault();
+              } else if (event.type === 'dragend') {
+                delete this.dataset.dragging;
+              } else {
+                if (event.type === 'drop') {
+                  const dragged = list.querySelector('[data-dragging]');
+                  if (!dragged || dragged === this) return;
+                  event.preventDefault();
+                  const follows = dragged.compareDocumentPosition(this) & Node.DOCUMENT_POSITION_FOLLOWING;
+                  this[follows ? 'after' : 'before'](dragged);
+                } else {
+                  const left = event.key === 'ArrowLeft';
+                  if (!left && event.key !== 'ArrowRight') return;
+                  event.preventDefault();
+                  const target = left ? this.previousElementSibling : this.nextElementSibling;
+                  if (!target) return;
+                  target[left ? 'before' : 'after'](this);
+                  this.focus();
+                }
+                Shiny.setInputValue('gene_order', Array.from(list.children, button => button.textContent));
+              }
+            });
+          ")),
+          div(
+            class = "case-summary-heading",
+            h2("Oncoprint"),
+            actionButton("oncoprint_edit_settings", "Settingsに戻る", icon = icon("arrow-left"))
+          ),
+          uiOutput("oncoprint_selection"),
+          div(
+            class = "oncoprint-controls",
+            div(
+              class = "oncoprint-card",
+              h3("表示する遺伝子"),
+              uiOutput("select_oncoprint_gene_no"),
+              uiOutput("select_oncoprint_gene"),
+              p(class = "oncoprint-help", "指定した遺伝子を優先し、残りの表示枠は変異頻度順で埋めます。")
+            ),
+            div(
+              class = "oncoprint-card",
+              h3("症例の並び順（横軸）"),
+              uiOutput("select_oncoprint_option"),
+              p(class = "oncoprint-help", "変異パターンでは上の遺伝子から順に、変異がある症例を左へ並べます。年齢区分では若年群、転移の有無では転移ありを先に表示します。")
+            ),
+            div(
+              class = "oncoprint-card",
+              h3("描画する症例"),
+              uiOutput("select_oncoprint_max_samples"),
+              p(class = "oncoprint-help", "対象が上限を超える場合は無作為に抽出します。上限の適用や再抽出にはボタンを押してください。"),
+              actionButton("oncoprint_reload", "描画する症例を更新", icon = icon("refresh"))
+            )
+          ),
+          tags$details(
+            class = "oncoprint-card oncoprint-rows",
+            tags$summary("遺伝子の並び順（縦軸）を調整"),
+            uiOutput("dynamic_order")
+          ),
+          div(class = "oncoprint-plot", plotOutput("figure_oncoprint", height = "1000px", width = "1000px"))
+        )
       ),
       tabItem(tabName = "Lolliplotfortheselectedgene",
               htmlOutput("select_lolliplot_gene"),

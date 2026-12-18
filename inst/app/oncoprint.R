@@ -1,38 +1,21 @@
-oncoprint_logic <- function() {
+oncoprint_logic <- function(include_patient_table = FALSE) {
   analysis_env <- new.env()
-  clear_reactive_data(OUTPUT_DATA)
-  gc()
+  prepare_cohort <- is.null(OUTPUT_DATA$oncoprint_Data_oncoprint)
+  if (prepare_cohort) clear_reactive_data(OUTPUT_DATA)
   with(analysis_env, {
-    withProgress(message = sample(nietzsche)[1], {
+    withProgress(message = "Oncoprint のデータを準備しています…", {
       req(input$gene_group_analysis, input$patho)
       Data_case_target = Data_case()
+      reports <- Data_report()
       if(input$gene_group_analysis %in% c("Only cases with mutations in the gene set are analyzed", "Only cases without mutations in the gene set are analyzed")){
         Data_case_target = Data_case_target %>%
           dplyr::filter(C.CAT調査結果.基本項目.ハッシュID %in%
-                          Data_report()$Tumor_Sample_Barcode)
+                          reports$Tumor_Sample_Barcode)
       }
       if(length(unique(Data_case_target$症例.基本情報.がん種.OncoTree.)) > 50){
         Data_case_target$症例.基本情報.がん種.OncoTree. = Data_case_target$症例.基本情報.がん種.OncoTree.LEVEL1.
         Data_case_target$症例.基本情報.がん種.OncoTree..名称. = Data_case_target$症例.基本情報.がん種.OncoTree.LEVEL1.
       }
-      Data_MAF = Data_report() %>%
-        dplyr::filter(
-          !str_detect(Hugo_Symbol, ",") &
-            Hugo_Symbol != "" &
-            Evidence_level %in% c("","A","B","C","D","E","F") &
-            Variant_Classification != "expression"
-        ) %>%
-        dplyr::arrange(desc(Evidence_level)) %>%
-        dplyr::distinct(Tumor_Sample_Barcode,
-                        Hugo_Symbol,
-                        Start_Position,
-                        .keep_all = TRUE)
-      if(nrow(Data_MAF[Data_MAF$TMB > 30,]) > 0){
-        Data_MAF[Data_MAF$TMB > 30,]$TMB = 30
-      }
-
-      incProgress(1 / 8)
-
       Data_oncoprint = Data_case_target %>%
         dplyr::select(C.CAT調査結果.基本項目.ハッシュID,
                       症例.基本情報.がん種.OncoTree.,
@@ -45,9 +28,19 @@ oncoprint_logic <- function() {
                       Other_met) %>%
         dplyr::distinct(C.CAT調査結果.基本項目.ハッシュID, .keep_all=TRUE) %>%
         dplyr::arrange(C.CAT調査結果.基本項目.ハッシュID)
-      Data_MAF_target = Data_MAF %>%
-        dplyr::filter(Tumor_Sample_Barcode %in%
-                        Data_oncoprint$C.CAT調査結果.基本項目.ハッシュID)
+      case_ids <- Data_oncoprint$C.CAT調査結果.基本項目.ハッシュID
+      Data_MAF <- reports %>%
+        dplyr::filter(
+          Tumor_Sample_Barcode %in% case_ids,
+          !str_detect(Hugo_Symbol, ","),
+          Hugo_Symbol != "",
+          Evidence_level %in% c("", "A", "B", "C", "D", "E", "F"),
+          Variant_Classification != "expression"
+        ) %>%
+        dplyr::arrange(desc(Evidence_level)) %>%
+        dplyr::distinct(Tumor_Sample_Barcode, Hugo_Symbol, Start_Position, .keep_all = TRUE)
+      Data_MAF$TMB <- pmin(Data_MAF$TMB, 30)
+      Data_MAF_target <- Data_MAF
       if(input$patho == "Only pathogenic muts"){
         Data_MAF_target = Data_MAF_target %>%
           dplyr::filter(Evidence_level == "F")
@@ -60,10 +53,15 @@ oncoprint_logic <- function() {
         dplyr::arrange(Tumor_Sample_Barcode, Hugo_Symbol, amino.acid.change)
       incProgress(1 / 8)
 
-      OUTPUT_DATA$oncoprint_Data_oncoprint = Data_oncoprint
-      OUTPUT_DATA$oncoprint_Data_MAF_target = Data_MAF_target_tmp
-      incProgress(1 / 8)
-      incProgress(1 / 8)
+      if (prepare_cohort) {
+        filters <- case_summary_filters(input, Data_case_raw())
+        filters[["変異の対象"]] <- if (input$patho == "Only pathogenic muts") "病的変異のみ" else "すべての変異"
+        OUTPUT_DATA$oncoprint_cohort <- list(count = nrow(Data_oncoprint), filters = filters)
+        OUTPUT_DATA$oncoprint_age_cutoff <- input$mid_age
+        OUTPUT_DATA$oncoprint_Data_oncoprint <- Data_oncoprint
+        OUTPUT_DATA$oncoprint_Data_MAF_target <- Data_MAF_target_tmp
+      }
+      if (!include_patient_table) return(invisible(NULL))
 
       Data_case_target = Data_case_target %>%
         dplyr::select(C.CAT調査結果.基本項目.ハッシュID,
@@ -101,8 +99,9 @@ oncoprint_logic <- function() {
                       症例.転帰情報.死亡日,
                       症例.検体情報.検体採取日.腫瘍組織.
         )
-      Data_Best_Evidence_Level = Data_report() %>%
+      Data_Best_Evidence_Level = reports %>%
         dplyr::filter(
+          Tumor_Sample_Barcode %in% case_ids,
           !str_detect(Hugo_Symbol, ",") &
             Hugo_Symbol != "" &
             Evidence_level %in% c("A","B","C","D","E") &
@@ -111,8 +110,6 @@ oncoprint_logic <- function() {
         dplyr::arrange(Evidence_level) %>%
         dplyr::distinct(Tumor_Sample_Barcode,
                         .keep_all = TRUE) %>%
-        dplyr::filter(Tumor_Sample_Barcode %in%
-                        Data_case_target$C.CAT調査結果.基本項目.ハッシュID) %>%
         dplyr::select(Tumor_Sample_Barcode, Evidence_level)
       colnames(Data_Best_Evidence_Level) = c("C.CAT調査結果.基本項目.ハッシュID", "Best Evidence Level")
       Data_case_target = left_join(Data_case_target, Data_Best_Evidence_Level,
@@ -161,7 +158,7 @@ oncoprint_logic <- function() {
                            names(sort(table(Data_MAF_target$Hugo_Symbol),
                                       decreasing = T))))
       gene_list = gene_list[gene_list %in% unique(Data_MAF_target$Hugo_Symbol)]
-      gene_list = gene_list[1:min(input$gene_no, length(gene_list))]
+      gene_list = head(gene_list, input$gene_no)
       # ② Data_MAF_target_tmp から gene_list に含まれる遺伝子について、
       #    サンプルごとに amino.acid.change をカンマ区切りでまとめる
       gene_data <- Data_MAF_target_tmp %>%
@@ -196,7 +193,7 @@ oncoprint_logic <- function() {
       } else {
         gene_name = names(sort(table(Data_MAF_target_tmp$Hugo_Symbol),decreasing = T))
         gene_name = gene_name[!is.na(gene_name)]
-        gene_name = gene_name[gene_name %in% gene_list][[1]]
+        gene_name = gene_name[gene_name %in% gene_list][1L]
       }
       # 2. 該当遺伝子のデータを抽出し Variant_mut を作成
       tmp_mut <- Data_MAF_target_tmp %>%
@@ -268,7 +265,6 @@ oncoprint_logic <- function() {
     })
   })
   rm(analysis_env)
-  gc()
 }
 
 output$download_mutation_data = downloadHandler(
@@ -289,7 +285,8 @@ output$figure_lolliplot2 = renderGirafe({
   withProgress(message = "Internet access may be necessary", {
     lolliplot_gene = input$lolliplot_gene
     if(lolliplot_gene == ""){
-      lolliplot_gene = names(sort(table(OUTPUT_DATA$oncoprint_Data_MAF_target$Hugo_Symbol),decreasing = T))[[1]]
+      lolliplot_gene = oncoprint_gene_rank()[1L]
+      req(!is.na(lolliplot_gene))
     }
     data_lolliplot = OUTPUT_DATA$oncoprint_Data_MAF_target %>%
       dplyr::select(Chromosome,
@@ -445,80 +442,83 @@ output$figure_lolliplot2 = renderGirafe({
 })
 
 
-output$figure_oncoprint = renderPlot({
-  req(OUTPUT_DATA$oncoprint_Data_oncoprint,
-      OUTPUT_DATA$oncoprint_Data_MAF_target,
-      oncoprint_trigger(),
-      oncoprint_trigger_2())
-  max_samples = isolate(input$oncoprint_max_samples)
-  max_samples = ifelse(is.null(max_samples), 5000, max_samples)
-  if (nrow(OUTPUT_DATA$oncoprint_Data_oncoprint) > max_samples){
-    sample_indices = sample(nrow(OUTPUT_DATA$oncoprint_Data_oncoprint),max_samples)
-    Data_oncoprint = OUTPUT_DATA$oncoprint_Data_oncoprint[sample_indices, ]
-    ENTIRE = "subsampled"
-  } else {
-    Data_oncoprint = OUTPUT_DATA$oncoprint_Data_oncoprint
-    ENTIRE = "whole"
-  }
+oncoprint_gene_rank <- reactive({
+  maf <- req(OUTPUT_DATA$oncoprint_Data_MAF_target)
+  names(sort(table(maf$Hugo_Symbol), decreasing = TRUE))
+})
 
-  Data_MAF_target_oncoprint = OUTPUT_DATA$oncoprint_Data_MAF_target %>%
-    dplyr::filter(Tumor_Sample_Barcode %in%
-                    Data_oncoprint$C.CAT調査結果.基本項目.ハッシュID &
-                    Variant_Classification %in% c("rearrangement",
-                                                  "small_scale_variant",
-                                                  "nonsense_frameshift",
-                                                  "truncation",
-                                                  "amplification",
-                                                  "fusion",
-                                                  "TMB_MSI_high",
-                                                  "duplication",
-                                                  "exon_skipping",
-                                                  "deletion",
-                                                  "inversion",
-                                                  "loss"))
-  gene = isolate(get_ordered_genes())
-  gene_no = length(gene)
-  oncogenic_genes = gene
-  oncoprint_option = ifelse(is.null(input$oncoprint_option), "Null", input$oncoprint_option)
-  mid_age = input$mid_age
-  withProgress(message = sample(nietzsche)[1], {
-    mat_oncoprint = matrix("",
-                           nrow = nrow(Data_oncoprint),
-                           ncol = gene_no)
-    rownames(mat_oncoprint) = Data_oncoprint$C.CAT調査結果.基本項目.ハッシュID
-    colnames(mat_oncoprint) = gene
-    Data_TMB = (Data_MAF_target_oncoprint %>%
-                  dplyr::distinct(Tumor_Sample_Barcode, TMB))
-    colnames(Data_TMB) = c("C.CAT調査結果.基本項目.ハッシュID", "TMB")
-    Data_oncoprint = left_join(Data_oncoprint,
-                               Data_TMB,
-                               by = "C.CAT調査結果.基本項目.ハッシュID")
-    Data_TMB = Data_oncoprint$TMB
-    Data_TMB[is.na(Data_TMB)] <- 0
-    incProgress(1 / 4)
-    Data_major_gene = Data_MAF_target_oncoprint %>%
-      dplyr::filter(Hugo_Symbol %in% colnames(mat_oncoprint)) %>%
-      dplyr::arrange(Tumor_Sample_Barcode)
+oncoprint_display_genes <- reactive({
+  gene_count <- input$oncoprint_gene_no
+  req(length(gene_count) == 1L, is.finite(gene_count), gene_count >= 1)
+  ranked <- oncoprint_gene_rank()
+  head(unique(c(intersect(input$oncoprint_gene, ranked), ranked)), floor(gene_count))
+})
 
-    Data_major_gene_agg <- Data_major_gene %>%
-      group_by(Tumor_Sample_Barcode, Hugo_Symbol) %>%
-      summarise(Variant_Classification = paste(unique(Variant_Classification), collapse = ";"), .groups = "drop")
-    mat_oncoprint_update <- acast(Data_major_gene_agg, Tumor_Sample_Barcode ~ Hugo_Symbol, value.var = "Variant_Classification", fill = "")
-    mat_oncoprint[rownames(mat_oncoprint_update), colnames(mat_oncoprint_update)] <- mat_oncoprint_update
-    incProgress(1 / 4)
-    rownames(mat_oncoprint) = Data_oncoprint$症例.基本情報.がん種.OncoTree.
-    mat_oncoprint = t(mat_oncoprint)
-    column_title = paste0("OncoPrint for frequent gene mutations, ", nrow(Data_oncoprint), " ", ENTIRE, " patients")
-    tmp = mat_oncoprint
-    tmp[tmp != ""] = 1
-    tmp[tmp == ""] = 0
-    tmp = matrix(as.numeric(tmp), ncol = ncol(tmp))
-    tmp2 = gene_no + 1 - seq_len(gene_no)
-    tmp = data.frame(tmp)
-    colnames(tmp) = 1:ncol(tmp)
-    sample_order = 1:ncol(tmp)
+oncoprint_ordered_genes <- reactive({
+  genes <- oncoprint_display_genes()
+  unique(c(intersect(input$gene_order, genes), genes))
+})
+
+oncoprint_sampled_cases <- reactive({
+  cases <- req(OUTPUT_DATA$oncoprint_Data_oncoprint)
+  limit <- oncoprint_sampling()$limit
+  if (nrow(cases) > limit) cases <- cases[sample.int(nrow(cases), limit), , drop = FALSE]
+  cases
+})
+
+output$oncoprint_selection <- renderUI({
+  cohort <- OUTPUT_DATA$oncoprint_cohort
+  sampled_count <- if (!is.null(cohort)) nrow(oncoprint_sampled_cases())
+  cohort_overview(cohort, if (!is.null(sampled_count) && sampled_count < cohort$count) sampled_count)
+})
+
+oncoprint_mutation_matrices <- function(maf, samples, genes, mutation_types) {
+  gene <- match(maf$Hugo_Symbol, genes)
+  sample <- match(maf$Tumor_Sample_Barcode, samples)
+  shown <- !is.na(gene) & !is.na(sample)
+  positions <- split(which(shown), maf$Variant_Classification[shown], drop = TRUE)
+  types <- intersect(mutation_types, names(positions))
+  matrices <- lapply(types, function(type) {
+    mat <- matrix(FALSE, nrow = length(genes), ncol = length(samples),
+                  dimnames = list(genes, samples))
+    hits <- positions[[type]]
+    mat[cbind(gene[hits], sample[hits])] <- TRUE
+    mat
+  })
+  setNames(matrices, types)
+}
+
+oncoprint_case_order <- function(mutations) {
+  altered <- Reduce(`|`, mutations)
+  keys <- lapply(seq_len(nrow(altered)), function(i) altered[i, ])
+  do.call(order, c(keys, list(decreasing = TRUE, method = "radix")))
+}
+
+oncoprint_plot_data <- reactive({
+  cases <- oncoprint_sampled_cases()
+  genes <- oncoprint_ordered_genes()
+  validate(need(nrow(cases) > 0L, "条件に一致する症例がありません。"),
+           need(length(genes) > 0L, "この条件で表示できる遺伝子変異がありません。"))
+  ids <- cases$C.CAT調査結果.基本項目.ハッシュID
+  maf <- OUTPUT_DATA$oncoprint_Data_MAF_target %>%
+    dplyr::filter(Tumor_Sample_Barcode %in% ids, Variant_Classification %in% names(color_mut))
+  tmb <- maf$TMB[match(ids, maf$Tumor_Sample_Barcode)]
+  tmb[is.na(tmb)] <- 0
+  mutations <- oncoprint_mutation_matrices(maf, ids, genes, names(color_mut))
+  validate(need(length(mutations) > 0L, "描画に使う症例と遺伝子の組み合わせに、表示できる変異がありません。"))
+  list(cases = cases, tmb = tmb, mutations = mutations, case_order = oncoprint_case_order(mutations))
+})
+
+output$figure_oncoprint <- renderPlot({
+  oncoprint_option <- req(input$oncoprint_option)
+  plot_data <- oncoprint_plot_data()
+  Data_oncoprint <- plot_data$cases
+  Data_TMB <- plot_data$tmb
+  column_title <- sprintf("Oncoprint (%s cases)", format(nrow(Data_oncoprint), big.mark = ",", trim = TRUE))
+  mid_age <- OUTPUT_DATA$oncoprint_age_cutoff
+  withProgress(message = "Oncoprint を描画しています…", {
     colPal3 <- colorRampPalette(brewer.pal(11, "Spectral"))
-    anno_diag = colnames(mat_oncoprint)
+    anno_diag = Data_oncoprint$症例.基本情報.がん種.OncoTree.
     anno_age = Data_oncoprint$YoungOld
     Data_oncoprint = Data_oncoprint %>%
       dplyr::mutate(anno_meta = case_when(
@@ -533,402 +533,164 @@ output$figure_oncoprint = renderPlot({
     diag_list = names(sort(table(anno_diag),decreasing = TRUE))
     diag_list = factor(diag_list, levels = diag_list)
     diag_col = colPal3(length(diag_list))
-    meta_list = unique(anno_meta)
-    age_list = unique(anno_age)
     names(diag_col) = diag_list
     diag_list2 = sort(unique(anno_diag))
     diag_col2 = diag_col
     names(diag_col2) = diag_list2
-    tmp3 = factor(mat_oncoprint)
-    tmp3_ref = sort(mat_oncoprint, decreasing = F)[[1]]
-    tmp3 = relevel(tmp3, ref = tmp3_ref)
-    tmp3 = matrix(as.numeric(as.logical(as.numeric(tmp3) - 1)),
-                  ncol = ncol(mat_oncoprint))
-    tmp3 = data.frame(tmp3)
-    colnames(tmp3) = 1:ncol(tmp3)
-    ord <- do.call(order, c(as.data.frame(t(tmp3[rev(tmp2), ])), list(decreasing = TRUE)))
-    # 並び替え適用
-    tmp3 <- tmp3[, ord]
-    # 各列の移動先を取得
-    sample_order <- rank(ord, ties.method = "first")
-    sample_order_simple = sample_order
-    if(oncoprint_option != "Null"){
-      if(oncoprint_option == "Sort by pathology"){
-        sample_order_final = NULL
-        for(l in diag_list){
-          sample_order_final = c(sample_order_final,
-                                 sample_order[sample_order %in% (1:length(sample_order))[(anno_diag == l)]])
+    sample_order <- plot_data$case_order
+    groups <- switch(
+      oncoprint_option,
+      "Sort by pathology" = match(anno_diag, diag_list),
+      "Sort by age" = match(anno_age, c("Younger", "Older")),
+      "Sort by metastasis status at CGP" = match(anno_meta, c("(+)", "(-)"))
+    )
+    if (!is.null(groups)) sample_order <- sample_order[order(groups[sample_order], method = "radix")]
+    incProgress(1 / 2)
+    # 縦に並べる凡例: Mutation Types, Age, Metastasis
+    lgd_mut <- Legend(
+      at = names(color_mut),
+      labels = names(color_mut),
+      title = "Mutation Types",
+      legend_gp = gpar(fill = unlist(color_mut)),
+      direction = "vertical"
+    )
+    lgd_age <- Legend(
+      at = c("Older", "Younger"),
+      labels = c("Older", "Younger"),
+      title = paste0("Age <= ", mid_age, ", or older"),
+      legend_gp = gpar(fill = c("green", "blue")),
+      direction = "vertical"
+    )
+    lgd_meta <- Legend(
+      at = c("(+)", "(-)"),
+      labels = c("Positive", "Negative"),
+      title = "Metastasis",
+      legend_gp = gpar(fill = c("purple1", "orange")),
+      direction = "vertical"
+    )
+    if(length(diag_col2) > 100){
+      wrap_every <- max(14, ceiling(length(diag_col2) / 7))
+      lgd_diag_chunks <- split(names(diag_col2), ceiling(seq_along(names(diag_col2)) / wrap_every))
+      lgd_diag_rows <- lapply(seq_along(lgd_diag_chunks), function(i) {
+        chunk <- lgd_diag_chunks[[i]]
+        if (i == 1) {
+          # 1つ目にタイトルを追加
+          Legend(
+            at = chunk,                          # 凡例項目
+            labels = chunk,                      # ラベル
+            legend_gp = gpar(fill = diag_col2[chunk]),  # 色設定
+            title = "Diagnosis"                  # タイトル
+          )
+        } else {
+          # 2つ目以降はタイトルなし
+          Legend(
+            at = chunk,                          # 凡例項目
+            labels = chunk,                      # ラベル
+            legend_gp = gpar(fill = diag_col2[chunk]),   # 色設定
+            title = "\u200B"
+          )
         }
-      } else if(oncoprint_option == "Sort by age"){
-        sample_order_final_age = NULL
-        for(l in age_list){
-          sample_order_final_age = c(sample_order_final_age,
-                                     sample_order[sample_order %in% (1:length(sample_order))[(anno_age == l)]])
+      })
+      # 横方向で分割された凡例をパッキング
+      final_lgd_diag_with_title <- do.call(packLegend, c(lgd_diag_rows, list(direction = "horizontal", gap = unit(3, "mm"))))
+      # 縦方向に並べる凡例を統合
+      vertical_legends <- packLegend(
+        lgd_mut,
+        lgd_age,
+        lgd_meta,
+        direction = "vertical",  # 縦に並べる
+        gap = unit(3, "mm")
+      )
+      final_legends = list(vertical_legends, final_lgd_diag_with_title)
+    } else {
+      wrap_every <- max(10, ceiling(length(diag_col2) / 6))
+      lgd_diag_chunks <- split(names(diag_col2), ceiling(seq_along(names(diag_col2)) / wrap_every))
+      lgd_diag_rows <- lapply(seq_along(lgd_diag_chunks), function(i) {
+        chunk <- lgd_diag_chunks[[i]]
+        if (i == 1) {
+          # 1つ目にタイトルを追加
+          Legend(
+            at = chunk,                          # 凡例項目
+            labels = chunk,                      # ラベル
+            legend_gp = gpar(fill = diag_col2[chunk]),  # 色設定
+            title = "Diagnosis"                  # タイトル
+          )
+        } else {
+          # 2つ目以降はタイトルなし
+          Legend(
+            at = chunk,                          # 凡例項目
+            labels = chunk,                      # ラベル
+            legend_gp = gpar(fill = diag_col2[chunk]),   # 色設定
+            title = "\u200B"
+          )
         }
-      } else if(oncoprint_option == "Sort by metastasis status at CGP"){
-        sample_order_final_meta = NULL
-        for(l in meta_list){
-          sample_order_final_meta = c(sample_order_final_meta,
-                                      sample_order[sample_order %in% (1:length(sample_order))[(anno_meta == l)]])
-        }
-      }
-      incProgress(1 / 4)
-      # 縦に並べる凡例: Mutation Types, Age, Metastasis
-      lgd_mut <- Legend(
-        at = names(color_mut),
-        labels = names(color_mut),
-        title = "Mutation Types",
-        legend_gp = gpar(fill = unlist(color_mut)),
-        direction = "vertical"
+      })
+      # 横方向で分割された凡例をパッキング
+      final_lgd_diag_with_title <- do.call(packLegend, c(lgd_diag_rows, list(direction = "horizontal", gap = unit(3, "mm"))))
+      # 縦方向に並べる凡例を統合
+      vertical_legends <- packLegend(
+        lgd_age,
+        lgd_meta,
+        direction = "vertical",  # 縦に並べる
+        gap = unit(3, "mm")
       )
-      lgd_age <- Legend(
-        at = c("Older", "Younger"),
-        labels = c("Older", "Younger"),
-        title = paste0("Age <= ", mid_age, ", or older"),
-        legend_gp = gpar(fill = c("green", "blue")),
-        direction = "vertical"
-      )
-      lgd_meta <- Legend(
-        at = c("(+)", "(-)"),
-        labels = c("Positive", "Negative"),
-        title = "Metastasis",
-        legend_gp = gpar(fill = c("purple1", "orange")),
-        direction = "vertical"
-      )
-      if(length(diag_col2) > 100){
-        wrap_every <- max(14, ceil(length(diag_col2)/7))
-        lgd_diag_chunks <- split(names(diag_col2), ceiling(seq_along(names(diag_col2)) / wrap_every))
-        lgd_diag_rows <- lapply(seq_along(lgd_diag_chunks), function(i) {
-          chunk <- lgd_diag_chunks[[i]]
-          if (i == 1) {
-            # 1つ目にタイトルを追加
-            Legend(
-              at = chunk,                          # 凡例項目
-              labels = chunk,                      # ラベル
-              legend_gp = gpar(fill = diag_col2[chunk]),  # 色設定
-              title = "Diagnosis"                  # タイトル
-            )
-          } else {
-            # 2つ目以降はタイトルなし
-            Legend(
-              at = chunk,                          # 凡例項目
-              labels = chunk,                      # ラベル
-              legend_gp = gpar(fill = diag_col2[chunk]),   # 色設定
-              title = "\u200B"
-            )
-          }
-        })
-        # 横方向で分割された凡例をパッキング
-        final_lgd_diag_with_title <- do.call(packLegend, c(lgd_diag_rows, list(direction = "horizontal", gap = unit(3, "mm"))))
-        # 縦方向に並べる凡例を統合
-        vertical_legends <- packLegend(
-          lgd_mut,
-          lgd_age,
-          lgd_meta,
-          direction = "vertical",  # 縦に並べる
-          gap = unit(3, "mm")
-        )
-        final_legends = list(vertical_legends, final_lgd_diag_with_title)
-      } else {
-        wrap_every <- max(10, ceil(length(diag_col2)/6))
-        lgd_diag_chunks <- split(names(diag_col2), ceiling(seq_along(names(diag_col2)) / wrap_every))
-        lgd_diag_rows <- lapply(seq_along(lgd_diag_chunks), function(i) {
-          chunk <- lgd_diag_chunks[[i]]
-          if (i == 1) {
-            # 1つ目にタイトルを追加
-            Legend(
-              at = chunk,                          # 凡例項目
-              labels = chunk,                      # ラベル
-              legend_gp = gpar(fill = diag_col2[chunk]),  # 色設定
-              title = "Diagnosis"                  # タイトル
-            )
-          } else {
-            # 2つ目以降はタイトルなし
-            Legend(
-              at = chunk,                          # 凡例項目
-              labels = chunk,                      # ラベル
-              legend_gp = gpar(fill = diag_col2[chunk]),   # 色設定
-              title = "\u200B"
-            )
-          }
-        })
-        # 横方向で分割された凡例をパッキング
-        final_lgd_diag_with_title <- do.call(packLegend, c(lgd_diag_rows, list(direction = "horizontal", gap = unit(3, "mm"))))
-        # 縦方向に並べる凡例を統合
-        vertical_legends <- packLegend(
-          lgd_age,
-          lgd_meta,
-          direction = "vertical",  # 縦に並べる
-          gap = unit(3, "mm")
-        )
-        final_legends = list(lgd_mut, vertical_legends, final_lgd_diag_with_title)
-      }
-      ha = HeatmapAnnotation(
-        Diagnosis = anno_diag,
-        Age = anno_age,
-        Metastasis = anno_meta,
-        col = list(Diagnosis = diag_col2,
-                   Age = c("Older" = "green", "Younger" = "blue"),
-                   Metastasis = c("(+)" = "purple1", "(-)" = "orange")),
-        annotation_height = unit(15, "mm"),
-        show_legend = FALSE
-      )
-      hb = HeatmapAnnotation(TMB = anno_points(Data_TMB, size = unit(0.6, "mm"),
-                                               ylim = c(0, 30),
-                                               axis_param = list(
-                                                 side = "right",
-                                                 at = c(0, 10, 20, 30),
-                                                 labels = c("0", "10", "20", ">30")
-                                               )),
-                             annotation_height = unit(15, "mm"),
-                             show_legend = FALSE)
-      if(oncoprint_option == "Sort by mutation frequency"){
-        ht = oncoPrint(mat_oncoprint,
-                       get_type = get_type_optimized,
-                       column_order = sample_order_simple,
-                       row_order = rev(tmp2),
-                       alter_fun = alter_fun,
-                       col = color_mut,
-                       pct_gp = gpar(fontsize = 10),
-                       column_title = column_title,
-                       remove_empty_columns = FALSE,
-                       remove_empty_rows = FALSE,
-                       bottom_annotation = ha,
-                       top_annotation = hb,
-                       use_raster = FALSE,
-                       raster_quality = 2,
-                       alter_fun_is_vectorized = TRUE,
-                       show_column_names = FALSE,
-                       show_row_names = TRUE)
-      } else if(oncoprint_option == "Sort by age"){
-        ht = oncoPrint(mat_oncoprint,
-                       get_type = get_type_optimized,
-                       column_order = sample_order_final_age,
-                       row_order = rev(tmp2),
-                       alter_fun = alter_fun,
-                       col = color_mut,
-                       pct_gp = gpar(fontsize = 10),
-                       column_title = column_title,
-                       remove_empty_columns = FALSE,
-                       remove_empty_rows = FALSE,
-                       bottom_annotation = ha,
-                       top_annotation = hb,
-                       use_raster = FALSE,
-                       raster_quality = 2,
-                       alter_fun_is_vectorized = TRUE,
-                       show_column_names = FALSE,
-                       show_row_names = TRUE)
-      } else if(oncoprint_option == "Sort by metastasis status at CGP"){
-        ht = oncoPrint(mat_oncoprint,
-                       get_type = get_type_optimized,
-                       column_order = sample_order_final_meta,
-                       row_order = rev(tmp2),
-                       alter_fun = alter_fun,
-                       col = color_mut,
-                       pct_gp = gpar(fontsize = 10),
-                       column_title = column_title,
-                       remove_empty_columns = FALSE,
-                       remove_empty_rows = FALSE,
-                       bottom_annotation = ha,
-                       top_annotation = hb,
-                       use_raster = FALSE,
-                       raster_quality = 2,
-                       alter_fun_is_vectorized = TRUE,
-                       show_column_names = FALSE,
-                       show_row_names = TRUE)
-      } else{
-        ht = oncoPrint(mat_oncoprint,
-                       get_type = get_type_optimized,
-                       column_order = sample_order_final,
-                       row_order = rev(tmp2),
-                       alter_fun = alter_fun,
-                       col = color_mut,
-                       pct_gp = gpar(fontsize = 10),
-                       column_title = column_title,
-                       remove_empty_columns = FALSE,
-                       remove_empty_rows = FALSE,
-                       bottom_annotation = ha,
-                       top_annotation = hb,
-                       use_raster = FALSE,
-                       raster_quality = 2,
-                       alter_fun_is_vectorized = TRUE,
-                       show_column_names = FALSE,
-                       show_row_names = TRUE)
-      }
-      draw(
-        ht,
-        show_heatmap_legend = FALSE,
-        annotation_legend_list = final_legends,  # 凡例を縦・横に配置
-        annotation_legend_side = "bottom",  # 凡例を下部に配置
-        heatmap_legend_side = "bottom"      # ヒートマップの凡例も下部に配置
-      )
+      final_legends = list(lgd_mut, vertical_legends, final_lgd_diag_with_title)
     }
-    incProgress(1 / 4)
+    ha = HeatmapAnnotation(
+      Diagnosis = anno_diag,
+      Age = anno_age,
+      Metastasis = anno_meta,
+      col = list(Diagnosis = diag_col2,
+                 Age = c("Older" = "green", "Younger" = "blue"),
+                 Metastasis = c("(+)" = "purple1", "(-)" = "orange")),
+      annotation_height = unit(15, "mm"),
+      show_legend = FALSE
+    )
+    hb = HeatmapAnnotation(TMB = anno_points(Data_TMB, size = unit(0.6, "mm"),
+                                             ylim = c(0, 30),
+                                             axis_param = list(
+                                               side = "right",
+                                               at = c(0, 10, 20, 30),
+                                               labels = c("0", "10", "20", ">30")
+                                             )),
+                           annotation_height = unit(15, "mm"),
+                           show_legend = FALSE)
+    ht <- oncoPrint(
+      plot_data$mutations,
+      column_order = sample_order,
+      row_order = seq_len(nrow(plot_data$mutations[[1L]])),
+      alter_fun = alter_fun,
+      col = color_mut,
+      pct_gp = gpar(fontsize = 10),
+      column_title = column_title,
+      bottom_annotation = ha,
+      top_annotation = hb,
+      alter_fun_is_vectorized = TRUE
+    )
+    draw(
+      ht,
+      show_heatmap_legend = FALSE,
+      annotation_legend_list = final_legends,  # 凡例を縦・横に配置
+      annotation_legend_side = "bottom",  # 凡例を下部に配置
+      heatmap_legend_side = "bottom"      # ヒートマップの凡例も下部に配置
+    )
+    incProgress(1 / 2)
   })
 })
 
 
-# orderInputを動的に描画
 output$dynamic_order <- renderUI({
-  # 必要な入力値の存在確認
-  req(input$oncoprint_gene_no, input$oncoprint_max_samples,
-      OUTPUT_DATA$oncoprint_Data_MAF_target)
-
-  gene_count <- as.numeric(input$oncoprint_gene_no)
-
-  # 全体の腫瘍遺伝子リストを頻度順で取得
-  oncogenic_genes <- names(sort(table(OUTPUT_DATA$oncoprint_Data_MAF_target$Hugo_Symbol), decreasing = TRUE))
-
-  # ユーザー選択遺伝子の処理
-  if (!is.null(input$oncoprint_gene) && length(input$oncoprint_gene) > 0) {
-    valid_selected_genes <- input$oncoprint_gene[input$oncoprint_gene %in% OUTPUT_DATA$oncoprint_Data_MAF_target$Hugo_Symbol]
-    if (length(valid_selected_genes) > 0) {
-      oncogenic_genes <- unique(c(valid_selected_genes, oncogenic_genes))
-    }
-  }
-
-  # 表示する遺伝子数を制限
-  final_gene_count <- min(length(oncogenic_genes), gene_count)
-  display_genes <- oncogenic_genes[1:final_gene_count]
-
-  if (length(display_genes) == 0) {
-    return(div(class = "alert alert-warning", icon("exclamation-triangle"), " no genes can be displayed."))
-  }
-
+  display_genes <- oncoprint_display_genes()
+  if (!length(display_genes)) return(p("この条件で選べる遺伝子がありません。"))
+  genes <- isolate(oncoprint_ordered_genes())
   tagList(
-    h4("Gene Display Order Settings"),
-    p(paste0("Displayed Genes: ", final_gene_count, " / ", length(oncogenic_genes))),
-
-    # カスタムCSS
-    tags$style(HTML("
-        .gene-list {
-          min-height: 200px;
-          border: 2px dashed #ccc;
-          border-radius: 8px;
-          padding: 15px;
-          background-color: #fafafa;
-        }
-        .gene-item {
-          background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-          color: white;
-          border-radius: 20px;
-          padding: 8px 16px;
-          margin: 5px;
-          display: inline-block;
-          cursor: move;
-          user-select: none;
-          transition: all 0.3s ease;
-          box-shadow: 0 2px 4px rgba(0,0,0,0.1);
-        }
-        .gene-item:hover {
-          transform: translateY(-2px);
-          box-shadow: 0 4px 8px rgba(0,0,0,0.2);
-        }
-        .gene-item.dragging {
-          opacity: 0.5;
-          transform: rotate(5deg);
-        }
-      ")),
-
-    # JavaScript for drag and drop
-    tags$script(HTML("
-        $(document).ready(function() {
-          let draggedElement = null;
-          let draggedIndex = null;
-
-          function makeItemsDraggable() {
-            $('.gene-item').attr('draggable', true);
-
-            $('.gene-item').off('dragstart dragover drop dragend');
-
-            $('.gene-item').on('dragstart', function(e) {
-              draggedElement = this;
-              draggedIndex = $(this).index();
-              $(this).addClass('dragging');
-              e.originalEvent.dataTransfer.effectAllowed = 'move';
-            });
-
-            $('.gene-item').on('dragover', function(e) {
-              e.preventDefault();
-              e.originalEvent.dataTransfer.dropEffect = 'move';
-            });
-
-            $('.gene-item').on('drop', function(e) {
-              e.preventDefault();
-              if (this !== draggedElement) {
-                let targetIndex = $(this).index();
-                let container = $(this).parent();
-
-                if (draggedIndex < targetIndex) {
-                  $(this).after(draggedElement);
-                } else {
-                  $(this).before(draggedElement);
-                }
-
-                updateGeneOrder();
-              }
-            });
-
-            $('.gene-item').on('dragend', function(e) {
-              $(this).removeClass('dragging');
-              draggedElement = null;
-              draggedIndex = null;
-            });
-          }
-
-          function updateGeneOrder() {
-            let geneOrder = [];
-            $('.gene-item').each(function() {
-              geneOrder.push($(this).text().trim());
-            });
-            Shiny.setInputValue('gene_order', geneOrder);
-          }
-
-          // 初期化
-          setTimeout(makeItemsDraggable, 100);
-
-          // Shinyの再描画後に再初期化
-          $(document).on('shiny:value', function(event) {
-            if (event.target.id === 'dynamic_order') {
-              setTimeout(makeItemsDraggable, 100);
-            }
-          });
-        });
-      ")),
-
-    div(
-      class = "gene-list",
-      id = "gene_container",
-      lapply(display_genes, function(gene) {
-        div(class = "gene-item", gene)
-      })
-    ),
-    br(),
-    div(
-      class = "well well-sm",
-      h5("Instructions:"),
-      tags$ul(
-        tags$li("Drag and drop gene names to change their order."),
-        tags$li("The order will be reflected in the Oncoprint."),
-        tags$li("Genes at the top will appear in higher-priority positions.")
-      )
-    )
+    p(class = "oncoprint-help",
+      sprintf("表示 %d / %d 遺伝子。左からの順が図の上からの順になります。",
+              length(genes), length(oncoprint_gene_rank())),
+      "ドラッグするか、遺伝子を選んで矢印キーで移動できます。"),
+    div(class = "oncoprint-genes",
+        lapply(genes, function(gene) tags$button(type = "button", draggable = "true", gene)))
   )
-})
-
-# オンコプリント生成用の遺伝子順序を取得する関数
-get_ordered_genes <- reactive({
-  req(input$oncoprint_gene_no, OUTPUT_DATA$oncoprint_Data_MAF_target)
-
-  if (is.null(input$gene_order) || length(input$gene_order) == 0) {
-    # デフォルトの順序（頻度順）を返す
-    oncogenic_genes <- names(sort(table(OUTPUT_DATA$oncoprint_Data_MAF_target$Hugo_Symbol), decreasing = TRUE))
-    gene_count <- min(input$oncoprint_gene_no, length(oncogenic_genes))
-    return(oncogenic_genes[1:gene_count])
-  }
-
-  # ユーザー定義の順序を返す
-  return(input$gene_order[input$gene_order %in% OUTPUT_DATA$oncoprint_Data_MAF_target$Hugo_Symbol])
 })
 
 color_mut = c("amplification" = "red",
