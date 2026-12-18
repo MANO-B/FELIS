@@ -89,6 +89,20 @@ server <- function(input, output, session) {
   source_app("drug_load.R")
   source_app("report_load.R")
   source_app("ui_helpers.R")
+  # Analyses also use the defaults while the Advanced settings panel is closed.
+  for (output_id in c(
+    "select_histology_group_1", "select_histology_group_1_name",
+    "select_histology_group_2", "select_histology_group_2_name",
+    "select_histology_group_3", "select_histology_group_3_name",
+    "select_histology_group_4", "select_histology_group_4_name",
+    "select_gene_no", "select_clustering", "select_eps", "select_evidence_level",
+    "select_intermediate_file", "select_RMST_CGP", "select_RMST_CTx", "select_RMST_drug",
+    "select_MSI", "select_MMR", "select_HER2", "select_PD_L1", "select_AE_analysis",
+    "select_machine_learning", "select_importance", "select_drug_volcano",
+    "select_volcano_pathology"
+  )) {
+    shiny::outputOptions(output, output_id, suspendWhenHidden = FALSE)
+  }
   source_app("cluster_load.R")
   source_app("reload.R")
   source_app("summary_base.R")
