@@ -925,31 +925,136 @@ ui <- dashboardPage(
           )
         )
       ),
-      tabItem(tabName = "Summarizedbymutationpattern",
-              fluidRow(
-                column(4,
-                       htmlOutput("select_table_summary"),
-                       htmlOutput("select_table_summary_1_gene_group_1"),
-                       htmlOutput("select_table_summary_1_gene_group_2")),
-                column(4,
-                       htmlOutput("select_table_summary_no"),
-                       htmlOutput("select_table_summary_layout")
-                ),
-                column(4,
-                       strong("Click button after setting modification"),
-                       br(),
-                       actionButton("summary_base_reload", "Reload")
-                )
-              ),
-              hr(),
-              gt_output("table_summary_1"),
-              hr(),
-              h6(paste("Table. Characteristics for selected patients.",
-                       "The present, retrospective cohort study was performed with clinicogenomic,",
-                       "real-world data on the patients who were registered in the C-CAT database",
-                       "from June 1, 2019. The patients were registered by hospitals throughout Japan",
-                       "and provided written informed consent to the secondary use of their clinicogenomic",
-                       "data for research."))
+      tabItem(
+        tabName = "Summarizedbymutationpattern",
+        div(
+          class = "felis-case-summary",
+          tags$style(HTML("
+            .felis-case-summary {
+              --summary-accent: #08665f;
+              --summary-ink: #183140;
+              --summary-muted: #4b616e;
+              --summary-line: #d9e4e8;
+              max-width: 1160px;
+              margin: 0 auto 26px;
+              color: var(--summary-ink);
+            }
+            .felis-case-summary .case-summary-heading {
+              display: flex;
+              align-items: center;
+              justify-content: space-between;
+              flex-wrap: wrap;
+              gap: 10px;
+              margin-bottom: 14px;
+            }
+            .felis-case-summary h2 { margin: 0; font-size: 28px; font-weight: 650; }
+            .felis-case-summary h3 { margin: 0 0 10px; font-size: 16px; font-weight: 650; }
+            .felis-case-summary .case-summary-overview {
+              display: grid;
+              grid-template-columns: minmax(140px, 190px) minmax(0, 1fr);
+              gap: 20px;
+              padding: 19px;
+              margin-bottom: 16px;
+              border: 1px solid #cfe1e2;
+              border-radius: 12px;
+              background: #f1f8f6;
+            }
+            .felis-case-summary .case-summary-count {
+              display: grid;
+              align-content: start;
+              gap: 3px;
+              padding: 2px 14px 2px 0;
+              border-right: 1px solid #cfe1e2;
+            }
+            .felis-case-summary .case-summary-count strong {
+              font-size: clamp(27px, 4vw, 44px);
+              line-height: 1.12;
+              font-variant-numeric: tabular-nums;
+              color: var(--summary-accent);
+            }
+            .felis-case-summary .case-summary-count span:last-child,
+            .felis-case-summary .case-summary-note { color: var(--summary-muted); font-size: 12px; }
+            .felis-case-summary .case-summary-filters { min-width: 0; padding-top: 2px; }
+            .felis-case-summary .case-summary-filters dl {
+              display: grid;
+              grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+              gap: 8px;
+              margin: 0;
+            }
+            .felis-case-summary .case-summary-filter {
+              min-width: 0;
+              padding: 8px 10px;
+              border: 1px solid var(--summary-line);
+              border-radius: 7px;
+              background: #fff;
+              overflow-wrap: anywhere;
+            }
+            .felis-case-summary .case-summary-filter dt {
+              margin-bottom: 2px;
+              color: var(--summary-muted);
+              font-size: 12px;
+            }
+            .felis-case-summary .case-summary-filter summary { cursor: pointer; }
+            .felis-case-summary .case-summary-filter-values { margin-top: 5px; }
+            .felis-case-summary .case-summary-empty { margin: 10px 0 0; }
+            .felis-case-summary .case-summary-pending,
+            .felis-case-summary .case-summary-controls {
+              padding: 16px 18px;
+              margin-bottom: 14px;
+              border: 1px solid var(--summary-line);
+              border-radius: 9px;
+              background: #fff;
+            }
+            .felis-case-summary .case-summary-table {
+              max-width: 100%;
+              overflow-x: auto;
+            }
+            .felis-case-summary .case-summary-note { margin-top: 14px; }
+            @media (max-width: 767px) {
+              .felis-case-summary .case-summary-overview {
+                grid-template-columns: minmax(0, 1fr);
+                gap: 12px;
+                padding: 14px;
+              }
+              .felis-case-summary .case-summary-count {
+                padding-bottom: 10px;
+                border-right: 0;
+                border-bottom: 1px solid #cfe1e2;
+              }
+              .felis-case-summary .case-summary-filters dl {
+                grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+              }
+            }
+          ")),
+          div(
+            class = "case-summary-heading",
+            h2("Case summary"),
+            actionButton("case_summary_edit_settings", "Settingsに戻る", icon = icon("arrow-left"))
+          ),
+          uiOutput("case_summary_selection"),
+          div(
+            class = "case-summary-controls",
+            h3("集計表の表示設定"),
+            fluidRow(
+              column(4,
+                     htmlOutput("select_table_summary"),
+                     htmlOutput("select_table_summary_1_gene_group_1"),
+                     htmlOutput("select_table_summary_1_gene_group_2")),
+              column(4,
+                     htmlOutput("select_table_summary_no"),
+                     htmlOutput("select_table_summary_layout")),
+              column(4, actionButton("summary_base_reload", "集計を更新", icon = icon("rotate-right")))
+            )
+          ),
+          div(class = "case-summary-table", gt_output("table_summary_1")),
+          p(class = "case-summary-note",
+            paste("Table. Characteristics for selected patients.",
+                  "The present, retrospective cohort study was performed with clinicogenomic,",
+                  "real-world data on the patients who were registered in the C-CAT database",
+                  "from June 1, 2019. The patients were registered by hospitals throughout Japan",
+                  "and provided written informed consent to the secondary use of their clinicogenomic",
+                  "data for research."))
+        )
       ),
       tabItem(tabName = "Oncoprint",
               h6("Figure. Recurrent oncogenic mutations in selected cases. The 30 genes with the highest frequency of oncogenic mutations are shown. Mutational landscapes were created using ComplexHeatmap package for R."),

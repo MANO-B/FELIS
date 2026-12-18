@@ -1,3 +1,95 @@
+case_summary_filters <- function(input, cases) {
+  selected_values <- function(selection, available) {
+    if (length(selection) == 0L ||
+        (length(available) > 0L && all(unique(available) %in% selection))) {
+      return(NULL)
+    }
+    as.character(selection)
+  }
+
+  organs <- cases$症例.基本情報.がん種.OncoTree.LEVEL1.
+  histologies <- cases$症例.基本情報.がん種.OncoTree..名称.
+  if (length(input$organ) > 0L) {
+    histologies <- histologies[organs %in% input$organ]
+  }
+
+  ages <- input$age
+  case_ages <- cases$症例.基本情報.年齢
+  age_label <- if (length(ages) == 2L &&
+                    (all(is.na(case_ages)) || any(ages != range(case_ages, na.rm = TRUE)))) {
+    paste0(ages[1L], "〜", ages[2L], "歳")
+  }
+  years <- if (length(input$year) > 0L) {
+    as.POSIXlt(as.Date(cases$症例.管理情報.登録日))$year + 1900L
+  }
+  mutation_filter <- switch(
+    if (length(input$gene_group_analysis)) input$gene_group_analysis else "",
+    "Only cases with mutations in the gene set are analyzed" = "変異ありの症例のみ",
+    "Only cases without mutations in the gene set are analyzed" = "変異なしの症例のみ"
+  )
+
+  filters <- list(
+    "臓器グループ" = selected_values(input$organ, organs),
+    "詳細組織型" = selected_values(input$histology, histologies),
+    "性別" = selected_values(input$sex, cases$症例.基本情報.性別.名称.),
+    "年齢" = age_label,
+    "検査パネル" = selected_values(input$panel, cases$症例.検体情報.パネル.名称.),
+    "C-CAT登録年" = selected_values(input$year, years),
+    "診断時ステージ" = selected_values(input$stage, cases$症例.背景情報.初回治療前のステージ分類.名称.),
+    "ECOG PS" = selected_values(input$PS, cases$症例.背景情報.ECOG.PS.名称.),
+    "喫煙歴" = selected_values(input$smoking, cases$症例.背景情報.喫煙歴有無.名称.)
+  )
+  if (length(mutation_filter) > 0L) {
+    genes <- if (length(input$gene) > 0L) input$gene else "遺伝子セット未選択"
+    filters[["遺伝子変異"]] <- c(mutation_filter, as.character(genes))
+    if (identical(input$patho, "Only pathogenic muts")) {
+      filters[["変異の対象"]] <- "病的変異のみ"
+    }
+  }
+  Filter(length, filters)
+}
+
+output$case_summary_selection <- shiny::renderUI({
+  cohort <- OUTPUT_DATA$case_summary_cohort
+  if (is.null(cohort)) {
+    return(p(class = "case-summary-pending", "集計後に、対象症例数と絞り込み条件を表示します。"))
+  }
+
+  filter_item <- function(label, values) {
+    displayed <- if (length(values) <= 4L) {
+      paste(values, collapse = "、")
+    } else {
+      tags$details(
+        tags$summary(paste0(paste(head(values, 3L), collapse = "、"), " ほか", length(values) - 3L, "件")),
+        div(class = "case-summary-filter-values", paste(values, collapse = "、"))
+      )
+    }
+    div(class = "case-summary-filter", tags$dt(label), tags$dd(displayed))
+  }
+  div(
+    class = "case-summary-overview",
+    `aria-live` = "polite",
+    div(
+      class = "case-summary-count",
+      span("対象症例数"),
+      strong(format(cohort$count, big.mark = ",", scientific = FALSE, trim = TRUE)),
+      span("症例IDごとに1件")
+    ),
+    div(
+      class = "case-summary-filters",
+      h3("適用した絞り込み条件"),
+      if (length(cohort$filters) > 0L) {
+        tags$dl(Map(filter_item, names(cohort$filters), cohort$filters))
+      } else {
+        p("追加の絞り込みなし")
+      },
+      if (cohort$count == 0L) {
+        p(class = "case-summary-empty", "条件に一致する症例がありません。Settingsで条件を見直してください。")
+      }
+    )
+  )
+})
+
 summary_base_logic <- function() {
   analysis_env <- new.env()
   clear_reactive_data(OUTPUT_DATA)
@@ -11,8 +103,18 @@ summary_base_logic <- function() {
                           Data_report()$Tumor_Sample_Barcode)
       }
       incProgress(1 / 8)
-      Data_summary = Data_case_target %>%
-        dplyr::distinct(C.CAT調査結果.基本項目.ハッシュID,.keep_all=TRUE) %>%
+      Data_summary <- dplyr::distinct(
+        Data_case_target, C.CAT調査結果.基本項目.ハッシュID, .keep_all = TRUE
+      )
+      OUTPUT_DATA$case_summary_cohort <- list(
+        count = nrow(Data_summary),
+        filters = case_summary_filters(input, Data_case_raw())
+      )
+      if (nrow(Data_summary) == 0L) {
+        OUTPUT_DATA$table_summary_1_Data_summary <- Data_summary
+        return(invisible(NULL))
+      }
+      Data_summary = Data_summary %>%
         dplyr::select(
           C.CAT調査結果.基本項目.ハッシュID,
           症例.基本情報.がん種.OncoTree.,
@@ -334,6 +436,7 @@ summary_base_logic <- function() {
 
 output$table_summary_1 <- render_gt({
   req(OUTPUT_DATA$table_summary_1_Data_summary,
+      nrow(OUTPUT_DATA$table_summary_1_Data_summary) > 0L,
       input$table_summary,
       input$table_summary_layout)
   withProgress(message = "Drawing table...", {

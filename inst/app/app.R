@@ -127,6 +127,9 @@ server <- function(input, output, session) {
   observeEvent(input$settings_open_case_summary, {
     updateTabItems(session, "tabs", selected = "Summarizedbymutationpattern")
   })
+  observeEvent(input$case_summary_edit_settings, {
+    updateTabItems(session, "tabs", selected = "Setting")
+  })
   observeEvent(input$tabs, {
     if (input$tabs == "Setting") {
       analysis_env <- new.env()
