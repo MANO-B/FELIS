@@ -11,17 +11,16 @@ if (CCAT_FLAG & file.exists(file.path(app_dir, "source", "variant_data_whole.qs"
           dplyr::filter(!C.CAT調査結果.基本項目.ハッシュID %in% ID_exclude)
       } else {
         req(input$report_files)
-        Encode = guess_encoding(input$report_files[[1, 'datapath']])[[1]][[1]]
+        Encode = guess_ccat_encoding(input$report_files[[1, 'datapath']])[[1]][[1]]
         if(Encode == "Shift_JIS"){
           Encode = "CP932"
         }
-        clin_tmp <- read_csv(col_names = TRUE,
+        clin_tmp <- read_ccat_csv(col_names = TRUE,
                              file = input$report_files$datapath,
-                             locale = locale(encoding=Encode),
+                             encoding = Encode,
                              num_threads=max(1, parallel::detectCores() - 1, na.rm = TRUE),
                              progress=FALSE,
                              show_col_types=FALSE,
-                             name_repair=make.names,
                              col_select = c(
                                C.CAT調査結果.基本項目.ハッシュID,
                                C.CAT調査結果.変異情報.変異種類,
@@ -35,9 +34,6 @@ if (CCAT_FLAG & file.exists(file.path(app_dir, "source", "variant_data_whole.qs"
                                C.CAT調査結果.変異情報.物理位置,
                                C.CAT調査結果.変異情報.リファレンス塩基,
                                C.CAT調査結果.変異情報.塩基変化,
-                               C.CAT調査結果.変異情報.変異種類,
-                               C.CAT調査結果.変異情報.変異アレル頻度,
-                               C.CAT調査結果.変異情報.変異内容,
                                C.CAT調査結果.変異情報TMB.TMB,
                                C.CAT調査結果.エビデンス.エビデンスレベル,
                                C.CAT調査結果.エビデンス.薬剤
@@ -55,20 +51,18 @@ if (CCAT_FLAG & file.exists(file.path(app_dir, "source", "variant_data_whole.qs"
                                C.CAT調査結果.変異情報.物理位置 = col_character(),
                                C.CAT調査結果.変異情報.リファレンス塩基 = col_character(),
                                C.CAT調査結果.変異情報.塩基変化 = col_character(),
-                               C.CAT調査結果.変異情報.変異種類 = col_character(),
-                               C.CAT調査結果.変異情報.変異アレル頻度 = col_character(),
-                               C.CAT調査結果.変異情報.変異内容 = col_character(),
                                C.CAT調査結果.変異情報TMB.TMB = col_character(),
                                C.CAT調査結果.エビデンス.エビデンスレベル = col_character(),
                                C.CAT調査結果.エビデンス.薬剤 = col_character(),
                                .default = col_guess()
-                             )) %>%
-          dplyr::filter(!C.CAT調査結果.基本項目.ハッシュID %in% ID_exclude)
+                             ))
+        if (length(ID_exclude) > 0L) {
+          clin_tmp <- dplyr::filter(clin_tmp, !C.CAT調査結果.基本項目.ハッシュID %in% ID_exclude)
+        }
         incProgress(1 / 4)
-        #clin_tmp = as.data.frame(clin_tmp)
         clin_tmp = data.table(clin_tmp) %>%
           dplyr::filter(
-            !str_detect(C.CAT調査結果.変異情報.マーカー, ",") &
+            !str_detect(C.CAT調査結果.変異情報.マーカー, fixed(",")) &
               C.CAT調査結果.変異情報.マーカー != "" &
               C.CAT調査結果.変異情報.変異種類 != "expression" &
               !(C.CAT調査結果.エビデンス.エビデンスレベル == "C" &
@@ -78,14 +72,14 @@ if (CCAT_FLAG & file.exists(file.path(app_dir, "source", "variant_data_whole.qs"
             C.CAT調査結果.変異情報.変異種類 = case_when(
               C.CAT調査結果.変異情報.変異種類 == "rearrangement" &
                 C.CAT調査結果.変異情報.変異内容 == "rearrangements" ~ "rearrangement",
-              str_detect(C.CAT調査結果.変異情報.変異種類, "exon skipping") ~ "exon_skipping",
-              str_detect(C.CAT調査結果.変異情報.変異内容, "exon skipping") ~ "exon_skipping",
+              str_detect(C.CAT調査結果.変異情報.変異種類, fixed("exon skipping")) ~ "exon_skipping",
+              str_detect(C.CAT調査結果.変異情報.変異内容, fixed("exon skipping")) ~ "exon_skipping",
               C.CAT調査結果.変異情報.変異種類 == "rearrangement" &
                 C.CAT調査結果.変異情報.変異内容 == "long deletion" ~ "deletion",
               C.CAT調査結果.変異情報.変異種類 == "rearrangement" ~ C.CAT調査結果.変異情報.変異内容,
               C.CAT調査結果.変異情報.変異種類 == "copy_number_alteration" ~ C.CAT調査結果.変異情報.変異内容,
               C.CAT調査結果.変異情報.変異種類 == "small_scale_variant" &
-                str_detect(C.CAT調査結果.変異情報.変異内容, "\\*") ~ "nonsense_frameshift",
+                str_detect(C.CAT調査結果.変異情報.変異内容, fixed("*")) ~ "nonsense_frameshift",
               C.CAT調査結果.変異情報.変異種類 == "small_scale_variant"  ~ "small_scale_variant",
               C.CAT調査結果.変異情報.変異種類 == "other_biomarker" ~ "TMB_MSI_high",
               TRUE ~ C.CAT調査結果.変異情報.変異種類

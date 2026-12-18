@@ -1,4 +1,4 @@
-guess_case_encoding <- function(path) {
+guess_ccat_encoding <- function(path) {
   if (tolower(tools::file_ext(path)) == "zip") {
     encoding <- tryCatch({
       members <- utils::unzip(path, list = TRUE)$Name
@@ -26,7 +26,7 @@ guess_case_encoding <- function(path) {
   guess_encoding(path)
 }
 
-read_case_csv <- function(..., encoding) {
+read_ccat_csv <- function(..., encoding) {
   if (identical(encoding, "CP932") && readr::edition_get() >= 2L) {
     decode <- function(values) {
       Encoding(values) <- "bytes"
@@ -67,11 +67,11 @@ read_case_csv <- function(..., encoding) {
 Data_case_raw_pre =  reactive({
   withProgress(message = "Clinical csv files loading.", {
     req(input$clinical_files)
-    Encode = guess_case_encoding(input$clinical_files[[1, 'datapath']])[[1]][[1]]
+    Encode = guess_ccat_encoding(input$clinical_files[[1, 'datapath']])[[1]][[1]]
     if(Encode == "Shift_JIS"){
       Encode = "CP932"
     }
-    clin_tmp <- read_case_csv(col_names = TRUE,
+    clin_tmp <- read_ccat_csv(col_names = TRUE,
                          file = input$clinical_files$datapath,
                          encoding = Encode,
                          num_threads=max(1, parallel::detectCores() - 1, na.rm = TRUE),
