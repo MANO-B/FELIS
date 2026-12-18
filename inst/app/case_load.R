@@ -608,13 +608,13 @@ Data_case_raw_pre =  reactive({
     }
     RenList = read.csv(file(app_path("source/drug_rename.csv"),
                             encoding='UTF-8-BOM'), header = T)
-    # for(i in 1:length(RenList$P1)){
-    #   clin_tmp$症例.EP前レジメン情報.薬剤名.YJ一般名.EN. = str_replace_all(clin_tmp$症例.EP前レジメン情報.薬剤名.YJ一般名.EN., RenList$P1[i], RenList$P2[i])
-    #   clin_tmp$症例.EP後レジメン情報.薬剤名.YJ一般名.EN. = str_replace_all(clin_tmp$症例.EP後レジメン情報.薬剤名.YJ一般名.EN., RenList$P1[i], RenList$P2[i])
-    # }
     replace_map <- setNames(RenList$P2, RenList$P1)
-    clin_tmp$症例.EP前レジメン情報.薬剤名.YJ一般名.EN. <- str_replace_all(clin_tmp$症例.EP前レジメン情報.薬剤名.YJ一般名.EN., replace_map)
-    clin_tmp$症例.EP後レジメン情報.薬剤名.YJ一般名.EN. <- str_replace_all(clin_tmp$症例.EP後レジメン情報.薬剤名.YJ一般名.EN., replace_map)
+    pre_drugs <- clin_tmp$症例.EP前レジメン情報.薬剤名.YJ一般名.EN.
+    post_drugs <- clin_tmp$症例.EP後レジメン情報.薬剤名.YJ一般名.EN.
+    drug_names <- union(pre_drugs, post_drugs)
+    renamed_drugs <- str_replace_all(drug_names, replace_map)
+    clin_tmp$症例.EP前レジメン情報.薬剤名.YJ一般名.EN. <- renamed_drugs[match(pre_drugs, drug_names)]
+    clin_tmp$症例.EP後レジメン情報.薬剤名.YJ一般名.EN. <- renamed_drugs[match(post_drugs, drug_names)]
 
     if(!is.null(input$regimen_rename)){
       RenList = data.frame(NULL)
@@ -659,15 +659,42 @@ Data_case_raw_pre =  reactive({
       dplyr::select(-症例.管理情報.登録日)
     clin_tmp = left_join(clin_tmp, Data_survival, by="C.CAT調査結果.基本項目.ハッシュID")
 
+    parse_distinct_dates <- function(values) {
+      date_strings <- unique(values)
+      as.Date(date_strings)[match(values, date_strings)]
+    }
+    followup_columns <- c(
+      treatment_end = "症例.EP後レジメン情報.投与終了日",
+      treatment_start = "症例.EP後レジメン情報.投与開始日",
+      registration = "症例.管理情報.登録日"
+    )
+    followup_dates <- list()
+    for (name in names(followup_columns)) {
+      column <- followup_columns[[name]]
+      values <- clin_tmp[[column]]
+      date_strings <- unique(values)
+      positions <- match(values, date_strings)
+      dates <- as.Date(date_strings)
+      clin_tmp[[column]] <- dates[positions]
+
+      # The observation calculation trims whitespace. Output columns retain the original parsing.
+      trimmed <- trimws(date_strings)
+      followup_dates[[name]] <- if (identical(trimmed, date_strings)) {
+        clin_tmp[[column]]
+      } else {
+        as.Date(trimmed)[positions]
+      }
+    }
+
     Data_survival = clin_tmp %>%
       dplyr::mutate(
         final_observe = dplyr::coalesce(
-          as.Date(trimws(症例.転帰情報.死亡日)),
+          parse_distinct_dates(trimws(症例.転帰情報.死亡日)),
           pmax(
-            as.Date(trimws(症例.転帰情報.最終生存確認日)),
-            as.Date(trimws(症例.EP後レジメン情報.投与終了日)),
-            as.Date(trimws(症例.EP後レジメン情報.投与開始日)),
-            as.Date(trimws(症例.管理情報.登録日)),
+            parse_distinct_dates(trimws(症例.転帰情報.最終生存確認日)),
+            followup_dates$treatment_end,
+            followup_dates$treatment_start,
+            followup_dates$registration,
             na.rm = TRUE
           )
         )
@@ -686,14 +713,15 @@ Data_case_raw_pre =  reactive({
       dplyr::select(C.CAT調査結果.基本項目.ハッシュID, final_observe) %>%
       dplyr::arrange(desc(final_observe)) %>%
       dplyr::distinct(C.CAT調査結果.基本項目.ハッシュID, .keep_all = TRUE)
-    date_columns <- c("final_observe", "EP_treat_date", "症例.管理情報.登録日",
-                      "症例.EP前レジメン情報.投与開始日", "症例.EP前レジメン情報.投与終了日",
-                      "症例.EP後レジメン情報.投与開始日", "症例.EP後レジメン情報.投与終了日",
-                      "症例.EP前レジメン情報.増悪確認日", "症例.EP後レジメン情報.増悪確認日",
-                      "症例.EP前副作用情報.発症.覚知.日付", "症例.EP後副作用情報.発症.覚知.日付",
-                      "症例.背景情報.診断日")
+    date_columns <- c(
+      "EP_treat_date",
+      "症例.EP前レジメン情報.投与開始日", "症例.EP前レジメン情報.投与終了日",
+      "症例.EP前レジメン情報.増悪確認日", "症例.EP後レジメン情報.増悪確認日",
+      "症例.EP前副作用情報.発症.覚知.日付", "症例.EP後副作用情報.発症.覚知.日付",
+      "症例.背景情報.診断日"
+    )
     clin_tmp = left_join(clin_tmp, Data_survival, by="C.CAT調査結果.基本項目.ハッシュID") %>%
-      dplyr::mutate(across(all_of(date_columns), as.Date))
+      dplyr::mutate(across(all_of(date_columns), parse_distinct_dates))
     clin_tmp$症例.EP前レジメン情報.化学療法レジメン名称[is.na(clin_tmp$症例.EP前レジメン情報.化学療法レジメン名称)] = ""
     clin_tmp$症例.EP後レジメン情報.化学療法レジメン名称[is.na(clin_tmp$症例.EP後レジメン情報.化学療法レジメン名称)] = ""
     clin_tmp$症例.EP前レジメン情報.最良総合効果.名称.[is.na(clin_tmp$症例.EP前レジメン情報.最良総合効果.名称.)] = "Unknown"
