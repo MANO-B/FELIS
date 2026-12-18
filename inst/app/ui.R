@@ -628,7 +628,13 @@ ui <- dashboardPage(
                 "Cancer type and histology",
                 "OncoTreeの臓器グループを選ぶと、対応する詳細組織型が表示されます。臓器・組織型は、選択を空にするとその項目で絞り込みません。",
                 htmlOutput("select_organ"),
-                htmlOutput("select_histology")
+                htmlOutput("select_histology"),
+                htmlOutput("select_histology_detail"),
+                htmlOutput("select_minimum_pts"),
+                p(
+                  class = "settings-description", lang = "ja",
+                  "詳細組織型を使う場合、指定した最小症例数に満たない組織型は、対応するOncoTree臓器グループにまとめられます。"
+                )
               ),
               settings_card(
                 "Clinical filters",
@@ -674,14 +680,8 @@ ui <- dashboardPage(
                 htmlOutput("select_special_gene_independent")
               ),
               settings_card(
-                "Grouping and variant interpretation",
-                "結果に表示する組織型の粒度や年齢群、解析対象とする変異の種類を設定します。",
-                htmlOutput("select_histology_detail"),
-                htmlOutput("select_minimum_pts"),
-                p(
-                  class = "settings-description", lang = "ja",
-                  "詳細組織型を使う場合、指定した最小症例数に満たない組織型は、対応するOncoTree臓器グループにまとめられます。"
-                ),
+                "Age groups and variant interpretation",
+                "結果に表示する年齢群と、解析対象とする変異の種類を設定します。",
                 htmlOutput("select_mid_age"),
                 p(
                   class = "settings-description", lang = "ja",
