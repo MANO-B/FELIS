@@ -515,7 +515,7 @@ Data_case_raw_pre =  reactive({
           ),
           ~ {
             labels <- unique(.x)
-            dates <- str_replace_all(replace_na(labels, ""), fixed("/"), "-")
+            dates <- str_replace_all(replace_na(labels, ""), stringr::fixed("/"), "-")
             # Date comparison also recognizes placeholder dates with extra whitespace.
             normalized <- case_when(
               dates == as.Date("9999-12-31") ~ "",

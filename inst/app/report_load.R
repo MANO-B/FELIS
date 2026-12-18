@@ -62,7 +62,7 @@ if (CCAT_FLAG & file.exists(file.path(app_dir, "source", "variant_data_whole.qs"
         incProgress(1 / 4)
         clin_tmp = data.table(clin_tmp) %>%
           dplyr::filter(
-            !str_detect(C.CAT調査結果.変異情報.マーカー, fixed(",")) &
+            !str_detect(C.CAT調査結果.変異情報.マーカー, stringr::fixed(",")) &
               C.CAT調査結果.変異情報.マーカー != "" &
               C.CAT調査結果.変異情報.変異種類 != "expression" &
               !(C.CAT調査結果.エビデンス.エビデンスレベル == "C" &
@@ -72,14 +72,14 @@ if (CCAT_FLAG & file.exists(file.path(app_dir, "source", "variant_data_whole.qs"
             C.CAT調査結果.変異情報.変異種類 = case_when(
               C.CAT調査結果.変異情報.変異種類 == "rearrangement" &
                 C.CAT調査結果.変異情報.変異内容 == "rearrangements" ~ "rearrangement",
-              str_detect(C.CAT調査結果.変異情報.変異種類, fixed("exon skipping")) ~ "exon_skipping",
-              str_detect(C.CAT調査結果.変異情報.変異内容, fixed("exon skipping")) ~ "exon_skipping",
+              str_detect(C.CAT調査結果.変異情報.変異種類, stringr::fixed("exon skipping")) ~ "exon_skipping",
+              str_detect(C.CAT調査結果.変異情報.変異内容, stringr::fixed("exon skipping")) ~ "exon_skipping",
               C.CAT調査結果.変異情報.変異種類 == "rearrangement" &
                 C.CAT調査結果.変異情報.変異内容 == "long deletion" ~ "deletion",
               C.CAT調査結果.変異情報.変異種類 == "rearrangement" ~ C.CAT調査結果.変異情報.変異内容,
               C.CAT調査結果.変異情報.変異種類 == "copy_number_alteration" ~ C.CAT調査結果.変異情報.変異内容,
               C.CAT調査結果.変異情報.変異種類 == "small_scale_variant" &
-                str_detect(C.CAT調査結果.変異情報.変異内容, fixed("*")) ~ "nonsense_frameshift",
+                str_detect(C.CAT調査結果.変異情報.変異内容, stringr::fixed("*")) ~ "nonsense_frameshift",
               C.CAT調査結果.変異情報.変異種類 == "small_scale_variant"  ~ "small_scale_variant",
               C.CAT調査結果.変異情報.変異種類 == "other_biomarker" ~ "TMB_MSI_high",
               TRUE ~ C.CAT調査結果.変異情報.変異種類
