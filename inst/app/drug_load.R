@@ -525,9 +525,11 @@ if (CCAT_FLAG & file.exists(file.path(app_dir, "source", "drug_data_whole.qs")))
             )
           ) %>%
           dplyr::select(-副作用名称_clean)
+        ae_terms <- unique(Data_drug$副作用名称)
+        ae_categories <- sapply(ae_terms, classify_ae, rules = classification_rules)
         Data_drug <- Data_drug %>%
           mutate(
-            CTCAE = sapply(副作用名称, function(x) classify_ae(x, classification_rules)),
+            CTCAE = .env$ae_categories[match(副作用名称, .env$ae_terms)],
             Adverse_effect = ifelse(!is.na(副作用名称), "AE (+)", "AE (-)"),
             副作用Grade = case_when(
               Adverse_effect == "AE (-)" ~ NA,

@@ -446,26 +446,6 @@ Data_case_raw_pre =  reactive({
         ),
         across(
           c(
-            症例.管理情報.登録日,
-            症例.転帰情報.最終生存確認日,
-            症例.転帰情報.死亡日,
-            EP_treat_date,
-            症例.EP前レジメン情報.投与開始日,
-            症例.EP前レジメン情報.投与終了日,
-            症例.EP後レジメン情報.投与開始日,
-            症例.EP後レジメン情報.投与終了日,
-            症例.EP前レジメン情報.増悪確認日,
-            症例.EP後レジメン情報.増悪確認日,
-            症例.EP後レジメン情報.エキスパートパネル開催日,
-            症例.EP前副作用情報.発症.覚知.日付,
-            症例.EP後副作用情報.発症.覚知.日付,
-            症例.検体情報.検体採取日.腫瘍組織.,
-            症例.背景情報.診断日
-          ),
-          ~ str_replace_all(.x, "/", "-")
-        ),
-        across(
-          c(
             症例.転帰情報.死亡日,
             症例.転帰情報.最終生存確認日,
             症例.管理情報.登録日,
@@ -482,11 +462,17 @@ Data_case_raw_pre =  reactive({
             症例.検体情報.検体採取日.腫瘍組織.,
             症例.背景情報.診断日
           ),
-          ~ case_when(
-            . == as.Date("9999-12-31") ~ "",  # 日付型で比較
-            as.character(.) == "9999-12-31" ~ "",  # 文字列でも念のため対応
-            TRUE ~ as.character(.)         # それ以外は文字列として残す
-          )
+          ~ {
+            labels <- unique(.x)
+            dates <- str_replace_all(labels, "/", "-")
+            # Date comparison also recognizes placeholder dates with extra whitespace.
+            normalized <- case_when(
+              dates == as.Date("9999-12-31") ~ "",
+              dates == "9999-12-31" ~ "",
+              TRUE ~ dates
+            )
+            normalized[match(.x, labels)]
+          }
         ),
         症例.基本情報.がん種.OncoTree..名称. = case_when(
           is.na(症例.基本情報.がん種.OncoTree..名称.) ~ 症例.基本情報.がん種.OncoTree.LEVEL1.,
