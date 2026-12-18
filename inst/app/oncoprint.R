@@ -496,16 +496,18 @@ oncoprint_case_order <- function(mutations) {
 
 oncoprint_plot_data <- reactive({
   cases <- oncoprint_sampled_cases()
+  shiny::validate(shiny::need(nrow(cases) > 0L, "No cases match these filters."))
   genes <- oncoprint_ordered_genes()
-  validate(need(nrow(cases) > 0L, "No cases match these filters."),
-           need(length(genes) > 0L, "No gene alterations are available for these filters."))
+  shiny::validate(shiny::need(length(genes) > 0L, "No gene alterations are available for these filters."))
   ids <- cases$C.CAT調査結果.基本項目.ハッシュID
   maf <- OUTPUT_DATA$oncoprint_Data_MAF_target %>%
     dplyr::filter(Tumor_Sample_Barcode %in% ids, Variant_Classification %in% names(color_mut))
   tmb <- maf$TMB[match(ids, maf$Tumor_Sample_Barcode)]
   tmb[is.na(tmb)] <- 0
   mutations <- oncoprint_mutation_matrices(maf, ids, genes, names(color_mut))
-  validate(need(length(mutations) > 0L, "No alterations were found for the plotted cases and selected genes."))
+  shiny::validate(
+    shiny::need(length(mutations) > 0L, "No alterations were found for the plotted cases and selected genes.")
+  )
   list(cases = cases, tmb = tmb, mutations = mutations, case_order = oncoprint_case_order(mutations))
 })
 

@@ -476,7 +476,7 @@ output$table_summary_1 <- render_gt({
       tbl_output =
         tbl_summary(
           data,
-          by = group_var,
+          by = dplyr::all_of(group_var),
           statistic = list(
             all_continuous() ~ "{mean} ({sd})",
             all_categorical() ~ "{n}"
@@ -513,7 +513,7 @@ output$table_summary_1 <- render_gt({
       tbl_output =
         tbl_summary(
           data,
-          by = group_var,
+          by = dplyr::all_of(group_var),
           statistic = list(
             all_continuous() ~ c("{N_nonmiss}",
                                  "{mean} ({sd})",
