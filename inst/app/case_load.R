@@ -262,42 +262,42 @@ Data_case_raw_pre =  reactive({
       clin_tmp <- dplyr::filter(clin_tmp, !C.CAT調査結果.基本項目.ハッシュID %in% ID_exclude)
     }
     incProgress(1 / 4)
-    clin_tmp = data.table(clin_tmp)
+    # The freshly parsed table is local to the import. Drop readr metadata before
+    # converting it by reference so the full clinical table need not be copied.
+    setattr(clin_tmp, "spec", NULL)
+    setattr(clin_tmp, "problems", NULL)
+    setDT(clin_tmp)
     case_ids <- clin_tmp$C.CAT調査結果.基本項目.ハッシュID
-    metastasis_sites <- clin_tmp$症例.がん種情報.登録時転移部位.名称.
-    Lymph_met_ID <- unique(case_ids[metastasis_sites %in% c("リンパ節", "リンパ節/リンパ管")])
-    Brain_met_ID <- unique(case_ids[metastasis_sites %in% c("脳", "中枢神経系")])
-    Lung_met_ID <- unique(case_ids[metastasis_sites %in% "肺"])
-    Bone_met_ID <- unique(case_ids[metastasis_sites %in% c("骨髄", "骨")])
-    Liver_met_ID <- unique(case_ids[metastasis_sites %in% "肝"])
-    Other_met_ID <- unique(case_ids[!metastasis_sites %in%
+    metastasis <- clin_tmp$症例.がん種情報.登録時転移部位.名称.
+    Lymph_met_ID <- unique(case_ids[metastasis %in% c("リンパ節", "リンパ節/リンパ管")])
+    Brain_met_ID <- unique(case_ids[metastasis %in% c("脳", "中枢神経系")])
+    Lung_met_ID <- unique(case_ids[metastasis %in% "肺"])
+    Bone_met_ID <- unique(case_ids[metastasis %in% c("骨髄", "骨")])
+    Liver_met_ID <- unique(case_ids[metastasis %in% "肝"])
+    Other_met_ID <- unique(case_ids[!metastasis %in%
       c("リンパ節", "リンパ節/リンパ管", "脳", "中枢神経系", "肺", "骨髄", "骨", "肝", "")])
-    Not_brain_bone_liver_met_ID <- unique(case_ids[!metastasis_sites %in%
+    Not_brain_bone_liver_met_ID <- unique(case_ids[!metastasis %in%
       c("脳", "中枢神経系", "骨髄", "骨", "肝", "")])
-    ep_option_rows <- clin_tmp$症例.EP後レジメン情報.EPの結果新たな治療薬の選択肢が提示された.名称. %in% "はい"
-    EP_option_ID <- unique(case_ids[ep_option_rows])
-    ep_treat_rows <- clin_tmp$症例.EP後レジメン情報.提示された治療薬を投与した.名称. %in% "投与した"
-    EP_treat_data <- clin_tmp[ep_treat_rows, .(
-      C.CAT調査結果.基本項目.ハッシュID,
-      EP_treat_date = 症例.EP後レジメン情報.投与開始日
-    )] %>%
-      dplyr::arrange(EP_treat_date) %>%
-      dplyr::distinct(C.CAT調査結果.基本項目.ハッシュID, .keep_all = TRUE)
-    EP_treat_ID <- EP_treat_data$C.CAT調査結果.基本項目.ハッシュID
-    # Define column names
-    id_col     <- "C.CAT調査結果.基本項目.ハッシュID"
+    offered <- clin_tmp$症例.EP後レジメン情報.EPの結果新たな治療薬の選択肢が提示された.名称.
+    treated <- clin_tmp$症例.EP後レジメン情報.提示された治療薬を投与した.名称. %in% "投与した"
+    EP_option_ID <- unique(case_ids[offered %in% "はい"])
+    EP_treat_ID <- unique(case_ids[treated])
+
+    treatment_dates <- data.table(
+      ID = case_ids[treated],
+      date = clin_tmp$症例.EP後レジメン情報.投与開始日[treated]
+    ) %>%
+      dplyr::arrange(date) %>%
+      dplyr::distinct(ID, .keep_all = TRUE)
+    clin_tmp[, EP_treat_date := treatment_dates$date[match(case_ids, treatment_dates$ID)]]
+
+    # Preserve the first nonmissing reason in the original row order.
     reason_col <- "症例.EP後レジメン情報.提示された治療薬を投与しなかった理由.名称."
-    # Broadcast the first non-NA value to all rows within each group
-    clin_tmp[, (reason_col) := {
-      # Get the vector for the current group
-      x <- .SD[[reason_col]]
-      # Pick the first non-NA value
-      v <- x[!is.na(x)][1L]
-      # If v is NA (all values in group are NA), return x.
-      # Otherwise, return v (it will be recycled to all rows in the group).
-      if (is.na(v)) x else v
-    }, by = id_col, .SDcols = reason_col]
-    clin_tmp$EP_treat_date <- EP_treat_data$EP_treat_date[match(case_ids, EP_treat_ID)]
+    reasons <- clin_tmp[[reason_col]]
+    has_reason <- !is.na(reasons)
+    reason_rows <- match(case_ids, case_ids[has_reason])
+    set(clin_tmp, j = reason_col, value = reasons[has_reason][reason_rows])
+
     histology <- clin_tmp[, .(
       organ = 症例.基本情報.がん種.OncoTree.LEVEL1.,
       label = 症例.基本情報.がん種.OncoTree..名称.
@@ -491,22 +491,7 @@ Data_case_raw_pre =  reactive({
           c(
             症例.背景情報.喫煙歴有無.名称.,
             症例.検体情報.パネル.名称.,
-            症例.がん種情報.登録時転移部位.名称.,
-            症例.転帰情報.死亡日,
-            症例.転帰情報.最終生存確認日,
-            症例.管理情報.登録日,
-            EP_treat_date,
-            症例.EP前レジメン情報.投与開始日,
-            症例.EP前レジメン情報.投与終了日,
-            症例.EP後レジメン情報.投与開始日,
-            症例.EP後レジメン情報.投与終了日,
-            症例.EP後レジメン情報.エキスパートパネル開催日,
-            症例.EP前レジメン情報.増悪確認日,
-            症例.EP後レジメン情報.増悪確認日,
-            症例.EP前副作用情報.発症.覚知.日付,
-            症例.EP後副作用情報.発症.覚知.日付,
-            症例.検体情報.検体採取日.腫瘍組織.,
-            症例.背景情報.診断日
+            症例.がん種情報.登録時転移部位.名称.
           ),
           ~ replace_na(.x, "")
         ),
@@ -530,7 +515,7 @@ Data_case_raw_pre =  reactive({
           ),
           ~ {
             labels <- unique(.x)
-            dates <- str_replace_all(labels, "/", "-")
+            dates <- str_replace_all(replace_na(labels, ""), fixed("/"), "-")
             # Date comparison also recognizes placeholder dates with extra whitespace.
             normalized <- case_when(
               dates == as.Date("9999-12-31") ~ "",
@@ -772,10 +757,15 @@ Data_case_raw_pre =  reactive({
         final_observe = followup_by_case$final_observe[followup_rows],
         across(all_of(date_columns), parse_distinct_dates)
       )
-    clin_tmp$症例.EP前レジメン情報.化学療法レジメン名称[is.na(clin_tmp$症例.EP前レジメン情報.化学療法レジメン名称)] = ""
-    clin_tmp$症例.EP後レジメン情報.化学療法レジメン名称[is.na(clin_tmp$症例.EP後レジメン情報.化学療法レジメン名称)] = ""
-    clin_tmp$症例.EP前レジメン情報.最良総合効果.名称.[is.na(clin_tmp$症例.EP前レジメン情報.最良総合効果.名称.)] = "Unknown"
-    clin_tmp$症例.EP後レジメン情報.最良総合効果.名称.[is.na(clin_tmp$症例.EP後レジメン情報.最良総合効果.名称.)] = "Unknown"
+    defaults <- c(
+      症例.EP前レジメン情報.化学療法レジメン名称 = "",
+      症例.EP後レジメン情報.化学療法レジメン名称 = "",
+      症例.EP前レジメン情報.最良総合効果.名称. = "Unknown",
+      症例.EP後レジメン情報.最良総合効果.名称. = "Unknown"
+    )
+    for (column in names(defaults)) {
+      set(clin_tmp, i = which(is.na(clin_tmp[[column]])), j = column, value = defaults[[column]])
+    }
     clin_tmp = clin_tmp %>%
       dplyr::select(C.CAT調査結果.基本項目.ハッシュID,
                     症例.基本情報.年齢,
