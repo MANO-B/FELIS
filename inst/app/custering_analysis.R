@@ -48,6 +48,18 @@ custering_analysis_logic <- function() {
       Data_case_target$Cancers = Data_case_target$症例.基本情報.がん種.OncoTree.
       Data_case_target = Data_case_target %>%
         dplyr::distinct(.keep_all = TRUE, C.CAT調査結果.基本項目.ハッシュID)
+      filters <- case_summary_filters(input, Data_case_raw())
+      filters[["Variant scope"]] <- if (identical(input$patho, "Only pathogenic muts")) "Pathogenic variants only" else "All variants"
+      filters[["Clustering cohort"]] <- if (identical(input$clustering, "Vabiable according to selected cohort")) {
+        "Based on the selected cohort"
+      } else {
+        input$clustering
+      }
+      cohort <- list(count = nrow(Data_case_target), included = 0L, filters = filters)
+      if (cohort$count == 0L) {
+        OUTPUT_DATA$basic_data_cohort <- cohort
+        return(invisible(NULL))
+      }
       Data_MAF = Data_report() %>%
         dplyr::filter(
           !str_detect(Hugo_Symbol, ",") &
@@ -92,10 +104,15 @@ custering_analysis_logic <- function() {
       Gene_list = unique(names(sort(table(Data_MAF_target$Hugo_Symbol),
                                     decreasing = T)))
       if(!is.null(Gene_list)){
-        Data_mutation_cord = Data_cluster_ID() %>%
+        cluster_data <- Data_cluster_ID()
+        if (is.null(cluster_data) || !any(Data_case_target$C.CAT調査結果.基本項目.ハッシュID %in%
+                                         cluster_data$C.CAT調査結果.基本項目.ハッシュID)) {
+          OUTPUT_DATA$basic_data_cohort <- cohort
+          return(invisible(NULL))
+        }
+        Data_mutation_cord = cluster_data %>%
           dplyr::filter(C.CAT調査結果.基本項目.ハッシュID %in% Data_case_target$C.CAT調査結果.基本項目.ハッシュID) %>%
           dplyr::select(-C.CAT調査結果.基本項目.ハッシュID, -cluster, -driver_mutations)
-        req(Data_mutation_cord)
         Data_MAF_target = Data_MAF_target %>%
           dplyr::filter(Tumor_Sample_Barcode %in% unique(Data_cluster_ID()$C.CAT調査結果.基本項目.ハッシュID))
         Data_case_target = Data_case_target %>%
@@ -673,19 +690,15 @@ custering_analysis_logic <- function() {
           "Recommended treatment done: ", Data_mutation_cord$EP_treat
         )
         OUTPUT_DATA$clustering_Data_mutation_cord = Data_mutation_cord
+        cohort$included <- dplyr::n_distinct(Data_case_target$C.CAT調査結果.基本項目.ハッシュID)
       }
+      OUTPUT_DATA$basic_data_cohort <- cohort
       incProgress(1 / 13)
     })
   })
   rm(analysis_env)
   gc()
 }
-
-
-output$table_basic_data = DT::renderDataTable(server = TRUE,{
-  req(OUTPUT_DATA$clustering_Summary_Table)
-  create_datatable_with_confirm(OUTPUT_DATA$clustering_Summary_Table, "FELIS downloaded forest plot data in Basic data tab")
-})
 
 
 output$table_disease = DT::renderDataTable(server = TRUE,{
@@ -730,279 +743,6 @@ output$figure_entropy = renderGirafe({
   height_svg = 1.2 + length(unique(OUTPUT_DATA$clustering_Data_entropy$Disease))*0.15
 
   girafe(ggobj = combined, width_svg = 12, height_svg = height_svg)
-})
-
-output$figure_base = renderPlot({
-  req(OUTPUT_DATA$clustering_Data_case_target,
-      OUTPUT_DATA$clustering_Summary_Table)
-  withProgress(message = paste0("Drawing...", sample(nietzsche)[1]), {
-    Data_case_target = OUTPUT_DATA$clustering_Data_case_target
-    Data_tmp = Data_case_target
-    Summary_Table = OUTPUT_DATA$clustering_Summary_Table
-    Data_tmp$Age = Data_tmp$症例.基本情報.年齢
-    Data_tmp <- transform(Data_tmp, diagnosis= factor(diagnosis, levels = sort(unique(Data_tmp$diagnosis), decreasing = TRUE)))
-
-    chart_3 = ggplot(data = Data_tmp, aes(x = diagnosis, y = Age)) +
-      geom_boxplot(outlier.colour = NA) +
-      coord_flip() +
-      theme_classic() +
-      theme(legend.position = "none",
-            axis.ticks.y =  element_blank(),
-            #axis.text.y = element_blank(),
-            axis.title.y = element_blank(),
-            axis.line.y = element_blank())
-    Diseases = Summary_Table$Diseases
-    Data_tmp_1 =data.frame(Summary_Table$Diseases)
-    Data_tmp_1$sex = Summary_Table$male
-    Data_tmp_1$Sex = "Male"
-    Data_tmp_2 =data.frame(Summary_Table$Diseases)
-    Data_tmp_2$sex = Summary_Table$female
-    Data_tmp_2$Sex = "Female"
-    Data_tmp_3 =data.frame(Summary_Table$Diseases)
-    Data_tmp_3$sex = Summary_Table$sex_unknown
-    Data_tmp_3$Sex = "Unknown"
-    Data_tmp = rbind(Data_tmp_1, Data_tmp_2, Data_tmp_3)
-    Total_pts_num = sum(Data_tmp$sex)
-    Data_tmp$sex = fun_zero(Data_tmp$sex, Total_pts_num)
-    cancer_freq_order = c("Unknown", "Female", "Male")
-    Data_tmp <- transform(Data_tmp, Sex= factor(Sex, levels = cancer_freq_order))
-    Data_tmp <- transform(Data_tmp, Diseases= factor(Diseases, levels = sort(unique(Diseases), decreasing = TRUE)))
-
-    chart_4 = ggplot(data = Data_tmp, aes(x = Diseases, y = sex, fill=Sex)) +
-      geom_col(position="fill") +
-      coord_flip() +
-      theme_classic() +
-      theme(#legend.position = "none",
-        axis.ticks.y =  element_blank(),
-        axis.text.y = element_blank(),
-        axis.title.y = element_blank(),
-        axis.line.y = element_blank()) +
-      scale_y_continuous(lim = c(0,1), labels = percent) +
-      scale_fill_manual(values = rev(brewer.pal(5, "Paired")[1:length(unique(Data_tmp$Sex))])) +
-      ylab("Sex") +
-      guides(fill = guide_legend(reverse = TRUE))
-
-    Data_tmp_1 =data.frame(Summary_Table$Diseases)
-    Data_tmp_1$driver = Summary_Table$oncogenic_driver_plus
-    Data_tmp_1$Driver = "Yes"
-    Data_tmp_2 =data.frame(Summary_Table$Diseases)
-    Data_tmp_2$driver = Summary_Table$oncogenic_driver_minus
-    Data_tmp_2$Driver = "No"
-    Data_tmp = rbind(Data_tmp_1, Data_tmp_2)
-    Total_pts_num = sum(Data_tmp$driver)
-    Data_tmp$driver = fun_zero(Data_tmp$driver, Total_pts_num)
-    cancer_freq_order = c("Unknown", "No", "Yes")
-    Data_tmp <- transform(Data_tmp, Driver= factor(Driver, levels = cancer_freq_order))
-    Data_tmp <- transform(Data_tmp, Diseases= factor(Diseases, levels = sort(unique(Diseases), decreasing = TRUE)))
-
-    chart_5 = ggplot(data = Data_tmp, aes(x = Diseases, y = driver, fill=Driver)) +
-      geom_col(position="fill") +
-      coord_flip() +
-      theme_classic() +
-      theme(#legend.position = "none",
-        axis.ticks.y =  element_blank(),
-        axis.text.y = element_blank(),
-        axis.title.y = element_blank(),
-        axis.line.y = element_blank()) +
-      scale_y_continuous(lim = c(0,1), labels = percent) +
-      scale_fill_manual(values = rev(brewer.pal(5, "Paired")[1:length(unique(Data_tmp$Driver))])) +
-      ylab("Oncogenic muts detected") +
-      guides(fill = guide_legend(reverse = TRUE))
-
-    Data_tmp = Data_case_target
-    Data_tmp <- transform(Data_tmp, diagnosis= factor(diagnosis, levels = sort(unique(Diseases), decreasing = TRUE)))
-    chart_6 = ggplot(data = Data_tmp, aes(x = diagnosis, y = TMB)) +
-      geom_boxplot(outlier.colour = NA) +
-      coord_flip() +
-      theme_classic() +
-      theme(legend.position = "none",
-            axis.ticks.y =  element_blank(),
-            axis.text.y = element_blank(),
-            axis.title.y = element_blank(),
-            axis.line.y = element_blank()) +
-      scale_y_continuous(limits = c(0, NA))
-
-    Data_tmp_1 =data.frame(Summary_Table$Diseases)
-    Data_tmp_1$brain_meta = Summary_Table$brain
-    Data_tmp_1$Brain_meta = "(+)"
-    Data_tmp_2 =data.frame(Summary_Table$Diseases)
-    Data_tmp_2$brain_meta = Summary_Table$brain_no
-    Data_tmp_2$Brain_meta = "(-)"
-    Data_tmp = rbind(Data_tmp_1, Data_tmp_2)
-    Total_pts_num = sum(Data_tmp$brain_meta)
-    Data_tmp$brain_meta = fun_zero(Data_tmp$brain_meta, Total_pts_num)
-    cancer_freq_order = c("(-)", "(+)")
-    Data_tmp <- transform(Data_tmp, Brain_meta= factor(Brain_meta, levels = cancer_freq_order))
-    Data_tmp <- transform(Data_tmp, Diseases= factor(Diseases, levels = sort(unique(Data_case_target$diagnosis), decreasing = TRUE)))
-
-    chart_7 = ggplot(data = Data_tmp, aes(x = Diseases, y = brain_meta, fill=Brain_meta)) +
-      geom_col(position="fill") +
-      coord_flip() +
-      theme_classic() +
-      theme(legend.position = "none",
-            axis.ticks.y =  element_blank(),
-            #axis.text.y = element_blank(),
-            axis.title.y = element_blank(),
-            axis.line.y = element_blank()) +
-      scale_y_continuous(lim = c(0,1), labels = percent) +
-      scale_fill_manual(values = rev(brewer.pal(5, "Paired")[1:length(unique(Data_tmp$Brain_meta))])) +
-      ylab("Brain metastasis") +
-      guides(fill = guide_legend(reverse = TRUE))
-
-    Data_tmp_1 =data.frame(Summary_Table$Diseases)
-    Data_tmp_1$bone_meta = Summary_Table$bone
-    Data_tmp_1$Bone_meta = "(+)"
-    Data_tmp_2 =data.frame(Summary_Table$Diseases)
-    Data_tmp_2$bone_meta = Summary_Table$bone_no
-    Data_tmp_2$Bone_meta = "(-)"
-    Data_tmp = rbind(Data_tmp_1, Data_tmp_2)
-    Total_pts_num = sum(Data_tmp$bone_meta)
-    Data_tmp$bone_meta = fun_zero(Data_tmp$bone_meta, Total_pts_num)
-    cancer_freq_order = c("(-)", "(+)")
-    Data_tmp <- transform(Data_tmp, Bone_meta= factor(Bone_meta, levels = cancer_freq_order))
-    Data_tmp <- transform(Data_tmp, Diseases= factor(Diseases, levels = sort(unique(Data_case_target$diagnosis), decreasing = TRUE)))
-
-    chart_8 = ggplot(data = Data_tmp, aes(x = Diseases, y = bone_meta, fill=Bone_meta)) +
-      geom_col(position="fill") +
-      coord_flip() +
-      theme_classic() +
-      theme(legend.position = "none",
-            axis.ticks.y =  element_blank(),
-            axis.text.y = element_blank(),
-            axis.title.y = element_blank(),
-            axis.line.y = element_blank()) +
-      scale_y_continuous(lim = c(0,1), labels = percent) +
-      scale_fill_manual(values = rev(brewer.pal(5, "Paired")[1:length(unique(Data_tmp$Bone_meta))])) +
-      ylab("Bone metastasis") +
-      guides(fill = guide_legend(reverse = TRUE))
-
-    Data_tmp_1 =data.frame(Summary_Table$Diseases)
-    Data_tmp_1$lung_meta = Summary_Table$lung
-    Data_tmp_1$Lung_meta = "(+)"
-    Data_tmp_2 =data.frame(Summary_Table$Diseases)
-    Data_tmp_2$lung_meta = Summary_Table$lung_no
-    Data_tmp_2$Lung_meta = "(-)"
-    Data_tmp = rbind(Data_tmp_1, Data_tmp_2)
-    Total_pts_num = sum(Data_tmp$lung_meta)
-    Data_tmp$lung_meta = fun_zero(Data_tmp$lung_meta, Total_pts_num)
-    cancer_freq_order = c("(-)", "(+)")
-    Data_tmp <- transform(Data_tmp, Lung_meta= factor(Lung_meta, levels = cancer_freq_order))
-    Data_tmp <- transform(Data_tmp, Diseases= factor(Diseases, levels = sort(unique(Data_case_target$diagnosis), decreasing = TRUE)))
-
-    chart_9 = ggplot(data = Data_tmp, aes(x = Diseases, y = lung_meta, fill=Lung_meta)) +
-      geom_col(position="fill") +
-      coord_flip() +
-      theme_classic() +
-      theme(legend.position = "none",
-            axis.ticks.y =  element_blank(),
-            axis.text.y = element_blank(),
-            axis.title.y = element_blank(),
-            axis.line.y = element_blank()) +
-      scale_y_continuous(lim = c(0,1), labels = percent) +
-      scale_fill_manual(values = rev(brewer.pal(5, "Paired")[1:length(unique(Data_tmp$Lung_meta))])) +
-      ylab("Lung metastasis") +
-      guides(fill = guide_legend(reverse = TRUE))
-
-    Data_tmp_1 =data.frame(Summary_Table$Diseases)
-    Data_tmp_1$liver_meta = Summary_Table$liver
-    Data_tmp_1$Liver_meta = "(+)"
-    Data_tmp_2 =data.frame(Summary_Table$Diseases)
-    Data_tmp_2$liver_meta = Summary_Table$liver_no
-    Data_tmp_2$Liver_meta = "(-)"
-    Data_tmp = rbind(Data_tmp_1, Data_tmp_2)
-    Total_pts_num = sum(Data_tmp$liver_meta)
-    Data_tmp$liver_meta = fun_zero(Data_tmp$liver_meta, Total_pts_num)
-    cancer_freq_order = c("(-)", "(+)")
-    Data_tmp <- transform(Data_tmp, Liver_meta= factor(Liver_meta, levels = cancer_freq_order))
-    Data_tmp <- transform(Data_tmp, Diseases= factor(Diseases, levels = sort(unique(Data_case_target$diagnosis), decreasing = TRUE)))
-
-    chart_10 = ggplot(data = Data_tmp, aes(x = Diseases, y = liver_meta, fill=Liver_meta)) +
-      geom_col(position="fill") +
-      coord_flip() +
-      theme_classic() +
-      theme(# legend.position = "none",
-        axis.ticks.y =  element_blank(),
-        axis.text.y = element_blank(),
-        axis.title.y = element_blank(),
-        axis.line.y = element_blank()) +
-      scale_y_continuous(lim = c(0,1), labels = percent) +
-      ylab("Liver metastasis") +
-      scale_fill_manual(values = rev(brewer.pal(5, "Paired")[1:length(unique(Data_tmp$Liver_meta))]), name = "Metastasis") +
-      guides(fill = guide_legend(reverse = TRUE))
-
-    Data_tmp =data.frame(Summary_Table$Diseases)
-    Data_tmp$option = Summary_Table$option / 100
-    Data_tmp$Option = "(+)"
-    Data_tmp <- transform(Data_tmp, Option= factor(Option))
-    Data_tmp <- transform(Data_tmp, Diseases= factor(Diseases, levels = sort(unique(Data_case_target$diagnosis), decreasing = TRUE)))
-
-    chart_11 = ggplot(data = Data_tmp, aes(x = Diseases, y = option, fill=Option)) +
-      geom_point() +
-      coord_flip() +
-      theme_classic() +
-      theme(legend.position = "none",
-            axis.ticks.y =  element_blank(),
-            #axis.text.y = element_blank(),
-            axis.title.y = element_blank(),
-            axis.line.y = element_blank()) +
-      scale_y_continuous(lim = c(0,NA), labels = percent, name = "Pts with CTx recommendation")
-
-    Data_tmp =data.frame(Summary_Table$Diseases)
-    Data_tmp$treat = Summary_Table$treat / 100
-    Data_tmp$Treat = "(+)"
-    Data_tmp <- transform(Data_tmp, Treat= factor(Treat))
-    Data_tmp <- transform(Data_tmp, Diseases= factor(Diseases, levels = sort(unique(Data_case_target$diagnosis), decreasing = TRUE)))
-
-    chart_12 = ggplot(data = Data_tmp, aes(x = Diseases, y = treat, fill=Treat)) +
-      geom_point() +
-      coord_flip() +
-      theme_classic() +
-      theme(legend.position = "none",
-            axis.ticks.y =  element_blank(),
-            axis.text.y = element_blank(),
-            axis.title.y = element_blank(),
-            axis.line.y = element_blank()) +
-      scale_y_continuous(lim = c(0,NA), labels = percent, name = "Pts received recommended CTx")
-
-    Data_tmp =data.frame(Summary_Table$Diseases)
-    Data_tmp$time_before_CGP = Summary_Table$time_before_CGP
-    Data_tmp$Time_before_CGP = "(+)"
-    Data_tmp <- transform(Data_tmp, Time_before_CGP= factor(Time_before_CGP))
-    Data_tmp <- transform(Data_tmp, Diseases= factor(Diseases, levels = sort(unique(Data_case_target$diagnosis), decreasing = TRUE)))
-
-    chart_13 = ggplot(data = Data_tmp, aes(x = Diseases, y = time_before_CGP, fill=Time_before_CGP)) +
-      geom_col() +
-      coord_flip() +
-      theme_classic() +
-      theme(legend.position = "none",
-            axis.ticks.y =  element_blank(),
-            axis.text.y = element_blank(),
-            axis.title.y = element_blank(),
-            axis.line.y = element_blank()) +
-      scale_y_continuous(limits = c(0, NA)) +
-      ylab("Median time from CTx to CGP (days)") +
-      scale_fill_manual(values = brewer.pal(3, "Paired")[1])
-
-    Data_tmp =data.frame(Summary_Table$Diseases)
-    Data_tmp$time_after_CGP = Summary_Table$time_after_CGP
-    Data_tmp$Time_after_CGP = "(+)"
-    Data_tmp <- transform(Data_tmp, Time_after_CGP= factor(Time_after_CGP))
-    Data_tmp <- transform(Data_tmp, Diseases= factor(Diseases, levels = sort(unique(Data_case_target$diagnosis), decreasing = TRUE)))
-
-    chart_14 = ggplot(data = Data_tmp, aes(x = Diseases, y = time_after_CGP, fill=Time_after_CGP)) +
-      geom_col() +
-      coord_flip() +
-      theme_classic() +
-      theme(legend.position = "none",
-            axis.ticks.y =  element_blank(),
-            axis.text.y = element_blank(),
-            axis.title.y = element_blank(),
-            axis.line.y = element_blank()) +
-      scale_y_continuous(limits = c(0, NA)) +
-      ylab("Median time from CGP to death (days)") +
-      scale_fill_manual(values = brewer.pal(3, "Paired")[1])
-  })
-  grid.arrange(chart_3, chart_4, chart_5, chart_6, chart_7, chart_8, chart_9, chart_10, chart_11, chart_12, chart_13, chart_14, ncol = 4)
 })
 
 output$figure_drug_evidence = renderGirafe({

@@ -111,6 +111,7 @@ server <- function(input, output, session) {
   source_app("mutually_exclusive.R")
   source_app("mut_subtype.R")
   source_app("custering_analysis.R")
+  source_app("basic_data.R")
   source_app("CGP_benefit_analysis.R")
   source_app("survival_simuration.R")
   source_app("survival_CGP_analysis.R")
@@ -146,6 +147,9 @@ server <- function(input, output, session) {
   observeEvent(input$variant_histology_edit_settings, {
     updateTabItems(session, "tabs", selected = "Setting")
   })
+  observeEvent(input$basic_data_edit_settings, {
+    updateTabItems(session, "tabs", selected = "Setting")
+  })
   observeEvent(input$tabs, {
     if (input$tabs == "Setting") {
       analysis_env <- new.env()
@@ -169,8 +173,11 @@ server <- function(input, output, session) {
     } else if (input$tabs == "Variantbyhistology" &&
                is.null(OUTPUT_DATA$variant_histology_cohort)) {
       mut_subtype_logic()
-    } else if (input$tabs %in% c("Basicdata",
-                                 "Frequencyofpatientswithtargetedtherapy",
+    } else if (input$tabs == "Basicdata" && is.null(OUTPUT_DATA$basic_data_cohort)) {
+      withProgress(message = "Preparing basic data…", {
+        custering_analysis_logic()
+      })
+    } else if (input$tabs %in% c("Frequencyofpatientswithtargetedtherapy",
                                  "Clusterandhistologyrelationship",
                                  "Heterogeneitywithinhistologictypes") &&
                is.null(OUTPUT_DATA$clustering_Data_mutation_cord)) {

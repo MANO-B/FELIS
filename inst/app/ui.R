@@ -1421,13 +1421,85 @@ ui <- dashboardPage(
           div(class = "variant-histology-plot", girafeOutput("figure_mut_subtype_plot", width = "100%"))
         )
       ),
-      tabItem("Basicdata",
-              plotOutput('figure_base',
-                         height = "1500px",
-                         width = "1000px"),
-              hr(),
-              h6("Figure. Distribution of age, sex, detected oncogenic mutations, tumor mutation burden (TMB), metastasis pattern, patients with treatment option recommended by the expert panel, patients received recommended chemotherapy, mediantime from the initiation date of the first palliative chemotherapy to CGP, and median time from CGP to final observation. In the boxplots of age and TMB, the box borders indicate the 25th and 75th percentiles, the inner line the median, and the whiskers 1.5× the interquartile range."),
-              DT::dataTableOutput("table_basic_data")
+      tabItem(
+        tabName = "Basicdata",
+        div(
+          class = "felis-case-summary felis-basic-data",
+          tags$style(HTML("
+            .felis-basic-data .basic-data-coverage { color: var(--summary-muted); margin: 12px 0; }
+            .felis-basic-data .basic-data-results {
+              background: white;
+              border: 1px solid var(--summary-line);
+              border-radius: 9px;
+              padding: 16px;
+              margin-top: 16px;
+            }
+            .felis-basic-data .basic-data-guide { margin: 14px 0; }
+            .felis-basic-data .basic-data-guide summary { cursor: pointer; font-weight: 600; }
+            .felis-basic-data .basic-data-guide p { margin: 8px 0 0; }
+            .felis-basic-data .basic-data-chart { overflow-x: auto; }
+            .felis-basic-data .basic-data-chart > div { min-width: 760px; }
+          ")),
+          div(
+            class = "case-summary-heading",
+            h2("Basic data"),
+            actionButton("basic_data_edit_settings", "Back to Settings", icon = icon("arrow-left"))
+          ),
+          uiOutput("basic_data_selection"),
+          uiOutput("basic_data_coverage"),
+          div(
+            class = "basic-data-results",
+            tabsetPanel(
+              id = "basic_data_view",
+              tabPanel(
+                "Cohort profile",
+                tags$details(
+                  class = "basic-data-guide",
+                  tags$summary("How to read the cohort profile"),
+                  p(lang = "ja",
+                    "各図の行は組織型です。年齢と腫瘍変異量（TMB）の箱ひげ図は、箱の中央線が中央値、箱の両端が第1・第3四分位点です。ひげは四分位範囲の1.5倍以内にある端の値まで伸びます。TMBは30を上限として表示します。"),
+                  p(lang = "ja",
+                    "性別と発がん性変異の棒は、凡例の区分ごとの割合です。発がん性変異はクラスタリングに使用したデータに基づきます。")
+                ),
+                div(class = "basic-data-chart", plotOutput("figure_base", height = "auto"))
+              ),
+              tabPanel(
+                "Metastasis",
+                tags$details(
+                  class = "basic-data-guide",
+                  tags$summary("How to read the metastasis charts"),
+                  p(lang = "ja",
+                    "脳・骨・肺・肝臓を別々に表示します。各組織型で、部位ごとに転移あり（Yes）またはなし（No）が記録された症例を分母とし、青緑が転移あり、灰色が転移なしの割合です。")
+                ),
+                div(class = "basic-data-chart", plotOutput("figure_base_metastasis", height = "auto"))
+              ),
+              tabPanel(
+                "Treatment and timing",
+                tags$details(
+                  class = "basic-data-guide",
+                  tags$summary("How to read the treatment and timing charts"),
+                  p(lang = "ja",
+                    "点はエキスパートパネルで治療を推奨された症例と、推奨治療を受けた症例の割合です。分母はSettingsで選択した同じ組織型の全症例です。分子にはクラスタリングデータと照合できた症例を集計します。"),
+                  p(lang = "ja",
+                    "棒は初回の緩和的薬物療法開始からCGP登録までの日数の中央値と、CGP登録後の生存期間中央値を示します。生存期間はKaplan–Meier法で推定し、死亡未確認の症例は最終観察時点で打ち切りとして扱います。")
+                ),
+                div(class = "basic-data-chart", plotOutput("figure_base_treatment", height = "auto"))
+              ),
+              tabPanel(
+                "Summary table",
+                tags$details(
+                  class = "basic-data-guide",
+                  tags$summary("How to read the summary table"),
+                  p(lang = "ja",
+                    "1行が1組織型です。列名の n は症例数、% は割合です。Q1・Q3は第1・第3四分位点で、年齢とTMBの箱ひげ図の箱の端に対応します。検体採取部位や腫瘍細胞含有割合も表で確認できます。"),
+                  p(lang = "ja",
+                    "Cluster entropyは、同じ組織型の症例が複数の変異クラスターにどの程度分散しているかを表します。Search summaryで組織型や表の値を検索できます。")
+                ),
+                div(class = "case-summary-table", DT::dataTableOutput("table_basic_data"))
+              )
+            )
+          )
+        )
       ),
       tabItem("Clusterandhistologyrelationship",
               htmlOutput("select_color_var_cluster"),
