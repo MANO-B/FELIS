@@ -896,19 +896,6 @@ output$input_censor_rate = renderUI({
                max = 1,
                step = 0.1)
 })
-output$select_color_var_cluster = renderUI({
-  radioButtons(
-    inputId = "color_var_cluster",
-    label = "Color by",
-    choices = c("Age" = "YoungOld",
-                "Histology" = "Cancers",
-                "Cluster" = "cluster",
-                "Treatment option recommended" = "EP_option",
-                "Recommended treatment done" = "EP_treat"),
-    selected = "cluster")
-})
-
-
 output$select_Bayes_basic_var = renderUI({
   radioButtons(
     inputId = "Bayes_basic_var",

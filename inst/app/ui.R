@@ -1501,21 +1501,99 @@ ui <- dashboardPage(
           )
         )
       ),
-      tabItem("Clusterandhistologyrelationship",
-              htmlOutput("select_color_var_cluster"),
-              girafeOutput('figure_cluster_subtype',
-                           height = "800px",
-                           width = "1600px"),
-              hr(),
-              h4("Summary, cluster and mutated gene"),
-              DT::dataTableOutput("table_mutation"),
-              hr(),
-              h4("Summary, cluster and histology"),
-              DT::dataTableOutput("table_disease"),
-              h4("Raw data"),
-              DT::dataTableOutput("table_basic_data_raw"),
-              h6("Figure. Unsupervised clustering of the patients based on the detected oncogenic mutations. Two-dimensional mutational pattern mapping was generated using Uniform Manifold Approximation and Projection (UMAP). The three variants and histotypes with the highest odds ratios that were more common than the other clusters at p<0.05. Clustering analysis was performed as follows. All pathogenic mutations detected by the cancer-related genes were assembled into a binary matrix format per patient. The dimension of this input matrix was reduced using Uniform Manifold Approximation and Projection (UMAP) via the umap package for R (with default hyperparameters). Clustering analysis was performed using the Hierarchical Density-Based Spatial Clustering of Applications with Noise (HDBSCAN) via the dbscan package for R (EPS: 1.0; minimum points: 3)."),
-              HTML("<p>Mochizuki T, et al., Factors predictive of second-line chemotherapy in soft tissue sarcoma: An analysis of the National Genomic Profiling Database. Cancer Science, 2023. <a href='https://doi.org/10.1111/cas.16050'>Link for the paper</a></p>")
+      tabItem(
+        tabName = "Clusterandhistologyrelationship",
+        div(
+          class = "felis-case-summary felis-umap",
+          tags$style(HTML("
+            .felis-umap .umap-coverage { color: var(--summary-muted); margin: 12px 0; }
+            .felis-umap .umap-results {
+              margin-top: 16px;
+              padding: 16px;
+              background: #fff;
+              border: 1px solid var(--summary-line);
+              border-radius: 9px;
+            }
+            .felis-umap .umap-guide { margin: 14px 0; }
+            .felis-umap .umap-guide summary { cursor: pointer; font-weight: 600; }
+            .felis-umap .umap-guide p { margin: 8px 0 0; }
+            .felis-umap .umap-plot { overflow-x: auto; }
+            .felis-umap .umap-plot > div { min-width: 560px; }
+            .felis-umap .umap-highlight-list { margin: 8px 0; padding-left: 20px; }
+          ")),
+          div(
+            class = "case-summary-heading",
+            h2("UMAP clustering based on mutations"),
+            actionButton("umap_edit_settings", "Back to Settings", icon = icon("arrow-left"))
+          ),
+          uiOutput("umap_selection"),
+          uiOutput("umap_status"),
+          div(
+            class = "umap-results",
+            tabsetPanel(
+              id = "umap_view",
+              tabPanel(
+                "UMAP map",
+                tags$details(
+                  class = "umap-guide",
+                  tags$summary("How to read the UMAP map"),
+                  p(lang = "ja",
+                    "1つの点が1症例です。UMAP 1とUMAP 2は変異パターンを二次元に配置するための座標です。近い点は変異パターンが似ている傾向を示します。"),
+                  p(lang = "ja",
+                    "Color byで点の色を変異クラスター、組織型、年齢群、治療推奨の有無、推奨治療の実施状況に切り替えられます。点の位置は共通で、色の区分は凡例に表示されます。年齢群はSettingsで指定した境界に従います。")
+                ),
+                radioButtons("color_var_cluster", "Color by",
+                             choices = c("Mutation cluster" = "cluster", "Histology" = "Cancers",
+                                         "Age group" = "YoungOld", "Treatment recommended" = "EP_option",
+                                         "Recommended treatment received" = "EP_treat"),
+                             selected = "cluster", inline = TRUE),
+                div(class = "umap-plot", girafeOutput("figure_cluster_subtype", width = "100%")),
+                tags$details(
+                  class = "umap-guide",
+                  tags$summary("Cluster highlights"),
+                  p(lang = "ja",
+                    "各クラスターで他のクラスターより多い傾向を示した組織型と遺伝子を、それぞれ最大3件表示します。全項目は集計表で確認できます。"),
+                  uiOutput("umap_cluster_highlights")
+                )
+              ),
+              tabPanel(
+                "Variants by cluster",
+                tags$details(
+                  class = "umap-guide",
+                  tags$summary("How to read the variant table"),
+                  p(lang = "ja",
+                    "1行はクラスターと遺伝子・マーカーの1組です。Cases with featureはその変異を持つ症例数、Cluster denominatorは同じクラスターで集計対象変異が1つ以上ある症例数です。割合はこの2列から計算します。"),
+                  p(lang = "ja",
+                    "オッズ比は他のクラスターとの比較です。1より大きい値は、その変異を持つオッズがこのクラスターで高いことを示します。Fisher p-valueは各比較の多重比較補正前の値を小数第3位まで表示します。")
+                ),
+                div(class = "case-summary-table", DT::dataTableOutput("table_mutation"))
+              ),
+              tabPanel(
+                "Histology by cluster",
+                tags$details(
+                  class = "umap-guide",
+                  tags$summary("How to read the histology table"),
+                  p(lang = "ja",
+                    "1行はクラスターと組織型の1組です。Cases with featureは該当する組織型の症例数で、Cluster denominatorはそのクラスターの全症例数です。"),
+                  p(lang = "ja",
+                    "オッズ比が1より大きい場合は、他のクラスターよりもこのクラスターで該当する組織型のオッズが高いことを示します。Fisher p-valueは多重比較補正前の値を小数第3位まで表示します。")
+                ),
+                div(class = "case-summary-table", DT::dataTableOutput("table_disease"))
+              ),
+              tabPanel(
+                "Evidence details",
+                tags$details(
+                  class = "umap-guide",
+                  tags$summary("How to read the evidence details"),
+                  p(lang = "ja", "エビデンスレベルA〜Cの記録を、変異・薬剤・組織型の組み合わせごとの症例数で表示します。")
+                ),
+                div(class = "case-summary-table", DT::dataTableOutput("table_basic_data_raw"))
+              )
+            )
+          ),
+          p(class = "case-summary-note",
+            tags$a(href = "https://doi.org/10.1111/cas.16050", "Related study by Mochizuki et al."))
+        )
       ),
       tabItem("Heterogeneitywithinhistologictypes",
               girafeOutput('figure_entropy'),

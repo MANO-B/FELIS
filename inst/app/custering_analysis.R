@@ -313,9 +313,6 @@ custering_analysis_logic <- function(basic_only = FALSE) {
           return(invisible(NULL))
         }
 
-        Data_mutation_cord = cluster_data %>%
-          dplyr::filter(C.CAT調査結果.基本項目.ハッシュID %in% Data_case_target$C.CAT調査結果.基本項目.ハッシュID) %>%
-          dplyr::select(-C.CAT調査結果.基本項目.ハッシュID, -cluster, -driver_mutations)
         Data_report_tmp = Data_report() %>%
           dplyr::filter(
             !str_detect(Hugo_Symbol, ",") &
@@ -686,18 +683,14 @@ custering_analysis_logic <- function(basic_only = FALSE) {
 
         Data_case_target$cluster = as.factor(Data_case_target$cluster)
         OUTPUT_DATA$clustering_Data_case_target = Data_case_target
-        Data_cord_tmp = Data_case_target %>% dplyr::filter(C.CAT調査結果.基本項目.ハッシュID %in% Data_cluster_ID()$C.CAT調査結果.基本項目.ハッシュID)
-        Data_mutation_cord$cluster = Data_cord_tmp$cluster
-        Data_mutation_cord$Cancers = Data_cord_tmp$Cancers
-        Data_mutation_cord$EP_option = as.factor(Data_cord_tmp$EP_option)
-        Data_mutation_cord$EP_treat = as.factor(Data_cord_tmp$EP_treat)
-        Data_mutation_cord$tooltip_text <- paste0(
-          "Cluster: ", Data_mutation_cord$cluster, "\n",
-          "Histology: ", Data_mutation_cord$Cancers, "\n",
-          "Treatment option recommendation: ", Data_mutation_cord$EP_option, "\n",
-          "Recommended treatment done: ", Data_mutation_cord$EP_treat
-        )
-        OUTPUT_DATA$clustering_Data_mutation_cord = Data_mutation_cord
+        # Match point coordinates and annotations by case ID.
+        OUTPUT_DATA$clustering_Data_mutation_cord <- cluster_data %>%
+          dplyr::select(C.CAT調査結果.基本項目.ハッシュID, V1, V2) %>%
+          dplyr::inner_join(
+            dplyr::select(Data_case_target, C.CAT調査結果.基本項目.ハッシュID,
+                          cluster, Cancers, YoungOld, EP_option, EP_treat),
+            by = "C.CAT調査結果.基本項目.ハッシュID"
+          )
       }
       OUTPUT_DATA$basic_data_cohort <- cohort
       incProgress(1 / 13)
@@ -708,14 +701,6 @@ custering_analysis_logic <- function(basic_only = FALSE) {
 }
 
 
-output$table_disease = DT::renderDataTable(server = TRUE,{
-  req(OUTPUT_DATA$clustering_testSummary_disease)
-  create_datatable_with_confirm(OUTPUT_DATA$clustering_testSummary_disease, "FELIS downloaded disease data in UMAP clustering based on mutations tab")
-})
-output$table_mutation = DT::renderDataTable(server = TRUE,{
-  req(OUTPUT_DATA$clustering_testSummary_mutation)
-  create_datatable_with_confirm(OUTPUT_DATA$clustering_testSummary_mutation, "FELIS downloaded mutation cluster data in UMAP clustering based on mutations tab")
-})
 output$figure_entropy = renderGirafe({
   req(OUTPUT_DATA$clustering_Summary_Table)
   req(OUTPUT_DATA$clustering_Data_entropy)
@@ -742,54 +727,4 @@ output$figure_entropy = renderGirafe({
   height_svg = 1.2 + length(unique(OUTPUT_DATA$clustering_Data_entropy$Disease))*0.15
 
   girafe(ggobj = combined, width_svg = 12, height_svg = height_svg)
-})
-
-output$table_basic_data_raw = DT::renderDataTable(server = FALSE,{
-  req(OUTPUT_DATA$clustering_Data_evidence_table)
-  create_datatable_with_confirm(OUTPUT_DATA$clustering_Data_evidence_table, "FELIS downloaded raw data in UMAP clustering based on mutations tab")
-})
-
-output$figure_cluster_subtype = renderGirafe({
-  req(OUTPUT_DATA$clustering_Data_case_target,
-      OUTPUT_DATA$clustering_selected_genes,
-      OUTPUT_DATA$clustering_Data_mutation_cord,
-      input$color_var_cluster)
-  Data_case_target = OUTPUT_DATA$clustering_Data_case_target
-  selected_genes = OUTPUT_DATA$clustering_selected_genes
-  Data_case_target$EP_option = as.factor(Data_case_target$EP_option)
-  Data_case_target$EP_treat = as.factor(Data_case_target$EP_treat)
-  g = ggplot(OUTPUT_DATA$clustering_Data_mutation_cord,
-             aes(V1,V2,tooltip = tooltip_text,color = Data_case_target[[input$color_var_cluster]])) +
-    geom_point_interactive(aes(tooltip = tooltip_text), size = 1) +
-    labs(x = "UMAP 1", y = "UMAP 2",
-         title = "Unsupervised clustering of oncogenic alterations") +
-    theme_classic() +
-    theme(
-      legend.position = "right",
-      legend.box = "vertical",
-      legend.text = element_text(size = 8),
-      legend.title = element_text(size = 10),
-      legend.key.size = unit(0.5, "lines"),
-      plot.margin = margin(10, 10, 10, 10)
-    )
-  if(input$color_var_cluster == "cluster"){
-    present_clusters <- sort(unique(na.omit(Data_case_target$cluster)))
-    all_clusters <- as.character(seq_along(selected_genes))
-
-    g = g +
-      guides(color = guide_legend(title = "TOP3 histology/mutated gene", nrow = 30)) +
-      scale_color_discrete_interactive(
-        breaks = present_clusters,
-        labels = selected_genes[match(present_clusters, all_clusters)]
-      )
-  } else {
-    g = g +
-      guides(color = guide_legend(title = ifelse(input$color_var_cluster == "YoungOld", "Age",
-                                                 ifelse(input$color_var_cluster == "Cancers", "Histology",
-                                                        ifelse(input$color_var_cluster == "EP_option", "Treatment option recommended","Recommended treatment done")))))
-  }
-  g_main <- g + theme(legend.position = "none")
-  legend <- cowplot::get_legend(g)
-  combined <- cowplot::plot_grid(g_main, legend, rel_widths = c(1, 1), nrow = 1)
-  girafe(ggobj = combined, width_svg = 16, height_svg = 8)
 })
