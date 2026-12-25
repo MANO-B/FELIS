@@ -30,21 +30,18 @@ mut_subtype_logic <- function() {
                       Disease = .data[[histology_column]]) %>%
       dplyr::filter(!is.na(Disease), Disease != "")
 
+    only_pathogenic <- input$patho == "Only pathogenic muts"
+    # The final counts only need case/gene presence. F ranked above the other
+    # allowed evidence levels, so eligibility can be checked before deduplication.
     variants <- Data_report() %>%
       dplyr::filter(
         Tumor_Sample_Barcode %in% case_ids,
-        !stringr::str_detect(Hugo_Symbol, ","),
         Hugo_Symbol != "", Evidence_level %in% c("", "A", "B", "C", "D", "E", "F"),
-        Variant_Classification != "expression"
+        Variant_Classification != "expression",
+        Evidence_level == "F" | (!only_pathogenic & !Hugo_Symbol %in% c("TMB", "MSI"))
       ) %>%
-      dplyr::arrange(dplyr::desc(Evidence_level)) %>%
-      dplyr::distinct(Tumor_Sample_Barcode, Hugo_Symbol, Start_Position, .keep_all = TRUE)
-    variants <- if (input$patho == "Only pathogenic muts") {
-      dplyr::filter(variants, Evidence_level == "F")
-    } else {
-      dplyr::filter(variants, !Hugo_Symbol %in% c("TMB", "MSI") | Evidence_level == "F")
-    }
-    variants <- dplyr::distinct(variants, Tumor_Sample_Barcode, Hugo_Symbol)
+      dplyr::filter(!stringr::str_detect(Hugo_Symbol, ",")) %>%
+      dplyr::distinct(Tumor_Sample_Barcode, Hugo_Symbol)
     gene_counts <- table(variants$Hugo_Symbol)
     ranked_genes <- names(sort(gene_counts[gene_counts > 0L], decreasing = TRUE))
     genes <- head(unique(c(intersect(input$gene, ranked_genes), ranked_genes)), input$gene_no)

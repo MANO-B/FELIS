@@ -1,4 +1,4 @@
-custering_analysis_logic <- function() {
+custering_analysis_logic <- function(basic_only = FALSE) {
   analysis_env <- new.env()
   clear_reactive_data(OUTPUT_DATA)
   gc()
@@ -110,9 +110,6 @@ custering_analysis_logic <- function() {
           OUTPUT_DATA$basic_data_cohort <- cohort
           return(invisible(NULL))
         }
-        Data_mutation_cord = cluster_data %>%
-          dplyr::filter(C.CAT調査結果.基本項目.ハッシュID %in% Data_case_target$C.CAT調査結果.基本項目.ハッシュID) %>%
-          dplyr::select(-C.CAT調査結果.基本項目.ハッシュID, -cluster, -driver_mutations)
         Data_MAF_target = Data_MAF_target %>%
           dplyr::filter(Tumor_Sample_Barcode %in% unique(Data_cluster_ID()$C.CAT調査結果.基本項目.ハッシュID))
         Data_case_target = Data_case_target %>%
@@ -121,103 +118,6 @@ custering_analysis_logic <- function() {
                                      Data_cluster_ID() %>% dplyr::select(C.CAT調査結果.基本項目.ハッシュID, cluster, driver_mutations),
                                      by = "C.CAT調査結果.基本項目.ハッシュID")
         Data_case_target$cluster[is.na(Data_case_target$cluster)] = max(Data_case_target$cluster, na.rm = T) + 1
-        Data_report_tmp = Data_report() %>%
-          dplyr::filter(
-            !str_detect(Hugo_Symbol, ",") &
-              Hugo_Symbol != "" &
-              Variant_Classification != "expression"
-          )
-        Data_report_tmp = Data_report_tmp %>%
-          dplyr::filter(Tumor_Sample_Barcode %in%
-                          Data_case_target$C.CAT調査結果.基本項目.ハッシュID)
-        Data_disease = (Data_case_target %>%
-                          dplyr::distinct(C.CAT調査結果.基本項目.ハッシュID,
-                                          症例.基本情報.がん種.OncoTree.))
-        colnames(Data_disease) = c("Tumor_Sample_Barcode", "Cancers")
-        Data_MAF_target = left_join(Data_MAF_target,
-                                    Data_disease,
-                                    by = "Tumor_Sample_Barcode")
-        Data_MAF_target$Cancers = as.factor(Data_MAF_target$Cancers)
-        Data_report_tmp = left_join(Data_report_tmp,
-                                    Data_disease,
-                                    by = "Tumor_Sample_Barcode")
-        Data_report_tmp$Cancers = as.factor(Data_report_tmp$Cancers)
-        Data_report_tmp = Data_report_tmp %>% dplyr::mutate(
-          Evidence_level = case_when(
-            Evidence_level == "F" & Hugo_Symbol == "TMB" ~ "A",
-            amino.acid.change == "high" & Hugo_Symbol == "MSI" ~ "A",
-            Evidence_level == "" ~ "G",
-            TRUE ~ Evidence_level),
-          Drug = case_when(
-            Evidence_level == "A" &
-              Hugo_Symbol == "TMB" &
-              Drug == "" ~ "pembrolizumab",
-            Evidence_level == "A" &
-              Hugo_Symbol == "TMB" &
-              is.na(Drug) ~ "pembrolizumab",
-            Evidence_level == "A" &
-              Hugo_Symbol == "MSI" &
-              Drug == "" ~ "pembrolizumab",
-            Evidence_level == "A" &
-              Hugo_Symbol == "MSI" &
-              is.na(Drug) ~ "pembrolizumab",
-            TRUE ~ Drug),
-          Resistance = case_when(
-            Evidence_level %in% c("R2*","R1*","R3*","R2","R3","R","R1") ~ 1,
-            TRUE ~ 0)
-        ) %>%
-          dplyr::distinct(Tumor_Sample_Barcode, Evidence_level, Drug, .keep_all = T)
-        incProgress(1 / 13)
-
-
-
-        Data_evidence_table_tmp = Data_report_tmp %>%
-          dplyr::filter(Evidence_level %in% c("A","B","C")) %>%
-          dplyr::select(Hugo_Symbol,
-                        # Chromosome, Start_Position, Reference_Allele, Tumor_Seq_Allele2,
-                        amino.acid.change, Evidence_level, Drug, Cancers)
-        Data_evidence_table_tmp$tmp = paste(Data_evidence_table_tmp$Hugo_Symbol,"_",
-                                            Data_evidence_table_tmp$amino.acid.change,"_",
-                                            Data_evidence_table_tmp$Evidence_level,"_",
-                                            Data_evidence_table_tmp$Drug,"_",
-                                            Data_evidence_table_tmp$Cancers)
-        Data_evidence_table = Data_evidence_table_tmp %>%
-          dplyr::distinct()
-        Data_evidence_table_tmp2 = data.frame(table(Data_evidence_table_tmp$tmp))
-        colnames(Data_evidence_table_tmp2) = c("tmp", "Frequency")
-        Data_evidence_table = Data_evidence_table %>%
-          dplyr::left_join(Data_evidence_table_tmp2, by="tmp") %>%
-          dplyr::arrange(desc(Frequency))
-        OUTPUT_DATA$clustering_Data_evidence_table = Data_evidence_table
-
-        Data_report_tmp = Data_report_tmp %>%
-          dplyr::arrange(Evidence_level) %>%
-          dplyr::filter(Resistance != 1) %>%
-          dplyr::filter(!Evidence_level %in% c("F", "G")) %>%
-          dplyr::distinct(Tumor_Sample_Barcode, .keep_all = T)
-        Data_report_tmp$Level = as.factor(Data_report_tmp$Evidence_level)
-        data_figure = Data_report_tmp %>% dplyr::select(Cancers,Level,Tumor_Sample_Barcode) %>% dplyr::filter(!is.na(Cancers)&!is.na(Level))
-        # Levelごとの件数を Cancername に基づいて補正する関数
-        get_level_counts <- function(data, level, cancer_names, total_pts) {
-          counts <- table(data %>% filter(Level == level) %>% pull(Cancers))
-          result <- setNames(rep(0, length(cancer_names)), cancer_names)
-          result[names(counts)] <- counts
-          fun_zero(result, total_pts)
-        }
-
-        # 各レベルの集計
-        levels <- c("A", "B", "C", "D", "E")
-        level_counts <- lapply(levels, function(lvl) {
-          get_level_counts(data_figure, lvl, Cancername, Total_pts)
-        })
-        names(level_counts) <- paste0("Num_", levels)
-        Num_A = level_counts$Num_A
-        Num_B = level_counts$Num_B
-        Num_C = level_counts$Num_C
-        Num_D = level_counts$Num_D
-        Num_E = level_counts$Num_E
-
-
         # OptionとTxの処理も関数化
         get_flag_counts <- function(data, flag_col, cancer_names, total_pts) {
           counts <- table(data %>% filter(.data[[flag_col]] == 1) %>% pull(Cancers))
@@ -305,13 +205,6 @@ custering_analysis_logic <- function() {
           }
         }
         incProgress(1 / 13)
-        Data_survival$timing = "Pre"
-        for(i in 1:length(Cancername)){
-          Data_survival[Data_survival$Cancers == unique(Data_survival$Cancers)[i],]$timing = ifelse(
-            Data_survival[Data_survival$Cancers == unique(Data_survival$Cancers)[i],]$time_palliative_enroll < Num_pre_CGP[i],
-            "Pre", "Post"
-          )
-        }
         Diseases = Cancername
         OUTPUT_DATA$clustering_Diseases = Diseases
         Summary_Table <- Diseases %>%
@@ -411,6 +304,122 @@ custering_analysis_logic <- function() {
         Summary_Table$time_after_CGP = Num_post_CGP
         incProgress(1 / 13)
 
+        Summary_Table <- transform(Summary_Table, Diseases = factor(Diseases, levels = sort(as.character(Diseases), decreasing = TRUE)))
+        cohort$included <- dplyr::n_distinct(Data_case_target$C.CAT調査結果.基本項目.ハッシュID)
+        if (basic_only) {
+          OUTPUT_DATA$clustering_Summary_Table <- Summary_Table
+          OUTPUT_DATA$clustering_Data_case_target <- dplyr::mutate(Data_case_target, cluster = as.factor(cluster))
+          OUTPUT_DATA$basic_data_cohort <- cohort
+          return(invisible(NULL))
+        }
+
+        Data_mutation_cord = cluster_data %>%
+          dplyr::filter(C.CAT調査結果.基本項目.ハッシュID %in% Data_case_target$C.CAT調査結果.基本項目.ハッシュID) %>%
+          dplyr::select(-C.CAT調査結果.基本項目.ハッシュID, -cluster, -driver_mutations)
+        Data_report_tmp = Data_report() %>%
+          dplyr::filter(
+            !str_detect(Hugo_Symbol, ",") &
+              Hugo_Symbol != "" &
+              Variant_Classification != "expression"
+          )
+        Data_report_tmp = Data_report_tmp %>%
+          dplyr::filter(Tumor_Sample_Barcode %in%
+                          Data_case_target$C.CAT調査結果.基本項目.ハッシュID)
+        Data_disease = (Data_case_target %>%
+                          dplyr::distinct(C.CAT調査結果.基本項目.ハッシュID,
+                                          症例.基本情報.がん種.OncoTree.))
+        colnames(Data_disease) = c("Tumor_Sample_Barcode", "Cancers")
+        Data_MAF_target = left_join(Data_MAF_target,
+                                    Data_disease,
+                                    by = "Tumor_Sample_Barcode")
+        Data_MAF_target$Cancers = as.factor(Data_MAF_target$Cancers)
+        Data_report_tmp = left_join(Data_report_tmp,
+                                    Data_disease,
+                                    by = "Tumor_Sample_Barcode")
+        Data_report_tmp$Cancers = as.factor(Data_report_tmp$Cancers)
+        Data_report_tmp = Data_report_tmp %>% dplyr::mutate(
+          Evidence_level = case_when(
+            Evidence_level == "F" & Hugo_Symbol == "TMB" ~ "A",
+            amino.acid.change == "high" & Hugo_Symbol == "MSI" ~ "A",
+            Evidence_level == "" ~ "G",
+            TRUE ~ Evidence_level),
+          Drug = case_when(
+            Evidence_level == "A" &
+              Hugo_Symbol == "TMB" &
+              Drug == "" ~ "pembrolizumab",
+            Evidence_level == "A" &
+              Hugo_Symbol == "TMB" &
+              is.na(Drug) ~ "pembrolizumab",
+            Evidence_level == "A" &
+              Hugo_Symbol == "MSI" &
+              Drug == "" ~ "pembrolizumab",
+            Evidence_level == "A" &
+              Hugo_Symbol == "MSI" &
+              is.na(Drug) ~ "pembrolizumab",
+            TRUE ~ Drug),
+          Resistance = case_when(
+            Evidence_level %in% c("R2*","R1*","R3*","R2","R3","R","R1") ~ 1,
+            TRUE ~ 0)
+        ) %>%
+          dplyr::distinct(Tumor_Sample_Barcode, Evidence_level, Drug, .keep_all = T)
+        incProgress(1 / 13)
+
+
+
+        Data_evidence_table_tmp = Data_report_tmp %>%
+          dplyr::filter(Evidence_level %in% c("A","B","C")) %>%
+          dplyr::select(Hugo_Symbol,
+                        # Chromosome, Start_Position, Reference_Allele, Tumor_Seq_Allele2,
+                        amino.acid.change, Evidence_level, Drug, Cancers)
+        Data_evidence_table_tmp$tmp = paste(Data_evidence_table_tmp$Hugo_Symbol,"_",
+                                            Data_evidence_table_tmp$amino.acid.change,"_",
+                                            Data_evidence_table_tmp$Evidence_level,"_",
+                                            Data_evidence_table_tmp$Drug,"_",
+                                            Data_evidence_table_tmp$Cancers)
+        Data_evidence_table = Data_evidence_table_tmp %>%
+          dplyr::distinct()
+        Data_evidence_table_tmp2 = data.frame(table(Data_evidence_table_tmp$tmp))
+        colnames(Data_evidence_table_tmp2) = c("tmp", "Frequency")
+        Data_evidence_table = Data_evidence_table %>%
+          dplyr::left_join(Data_evidence_table_tmp2, by="tmp") %>%
+          dplyr::arrange(desc(Frequency))
+        OUTPUT_DATA$clustering_Data_evidence_table = Data_evidence_table
+
+        Data_report_tmp = Data_report_tmp %>%
+          dplyr::arrange(Evidence_level) %>%
+          dplyr::filter(Resistance != 1) %>%
+          dplyr::filter(!Evidence_level %in% c("F", "G")) %>%
+          dplyr::distinct(Tumor_Sample_Barcode, .keep_all = T)
+        Data_report_tmp$Level = as.factor(Data_report_tmp$Evidence_level)
+        data_figure = Data_report_tmp %>% dplyr::select(Cancers,Level,Tumor_Sample_Barcode) %>% dplyr::filter(!is.na(Cancers)&!is.na(Level))
+        # Levelごとの件数を Cancername に基づいて補正する関数
+        get_level_counts <- function(data, level, cancer_names, total_pts) {
+          counts <- table(data %>% filter(Level == level) %>% pull(Cancers))
+          result <- setNames(rep(0, length(cancer_names)), cancer_names)
+          result[names(counts)] <- counts
+          fun_zero(result, total_pts)
+        }
+
+        # 各レベルの集計
+        levels <- c("A", "B", "C", "D", "E")
+        level_counts <- lapply(levels, function(lvl) {
+          get_level_counts(data_figure, lvl, Cancername, Total_pts)
+        })
+        names(level_counts) <- paste0("Num_", levels)
+        Num_A = level_counts$Num_A
+        Num_B = level_counts$Num_B
+        Num_C = level_counts$Num_C
+        Num_D = level_counts$Num_D
+        Num_E = level_counts$Num_E
+
+
+        Data_survival$timing = "Pre"
+        for(i in 1:length(Cancername)){
+          Data_survival[Data_survival$Cancers == unique(Data_survival$Cancers)[i],]$timing = ifelse(
+            Data_survival[Data_survival$Cancers == unique(Data_survival$Cancers)[i],]$time_palliative_enroll < Num_pre_CGP[i],
+            "Pre", "Post"
+          )
+        }
         testSummary = data.frame(as.vector(t(matrix(rep(1:max(Data_case_target$cluster,na.rm = T),
                                                         length(Diseases)),
                                                     ncol =length(Diseases)))))
@@ -572,7 +581,6 @@ custering_analysis_logic <- function() {
         colnames(Disease_cluster) = c(seq(1,max(Data_survival$cluster,na.rm = T)), "Disease")
         Data_entropy = gather(Disease_cluster, key = cluster, value = samples, -Disease)
         Data_entropy$cluster = as.numeric(Data_entropy$cluster)
-        Summary_Table = transform(Summary_Table, Diseases= factor(Diseases, levels = sort(unique(Disease_cluster$Disease), decreasing = FALSE)))
         Data_entropy = transform(Data_entropy, Disease= factor(Disease, levels = sort(unique(Disease_cluster$Disease), decreasing = FALSE)))
         Data_entropy$Patients = Total_pts
         Data_entropy$percent <- Data_entropy$samples / Data_entropy$Patients
@@ -690,7 +698,6 @@ custering_analysis_logic <- function() {
           "Recommended treatment done: ", Data_mutation_cord$EP_treat
         )
         OUTPUT_DATA$clustering_Data_mutation_cord = Data_mutation_cord
-        cohort$included <- dplyr::n_distinct(Data_case_target$C.CAT調査結果.基本項目.ハッシュID)
       }
       OUTPUT_DATA$basic_data_cohort <- cohort
       incProgress(1 / 13)

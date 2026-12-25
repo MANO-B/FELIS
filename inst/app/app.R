@@ -175,7 +175,7 @@ server <- function(input, output, session) {
       mut_subtype_logic()
     } else if (input$tabs == "Basicdata" && is.null(OUTPUT_DATA$basic_data_cohort)) {
       withProgress(message = "Preparing basic data…", {
-        custering_analysis_logic()
+        custering_analysis_logic(basic_only = TRUE)
       })
     } else if (input$tabs %in% c("Frequencyofpatientswithtargetedtherapy",
                                  "Clusterandhistologyrelationship",
