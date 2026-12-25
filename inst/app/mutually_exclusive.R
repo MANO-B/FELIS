@@ -1,30 +1,25 @@
 # Mutually exclusive or co-occurrence
 mutually_exclusive_logic <- function() {
+  req(input$patho, input$gene_no)
   analysis_env <- new.env()
   clear_reactive_data(OUTPUT_DATA)
   gc()
   with(analysis_env, {
-    withProgress(message = sample(nietzsche)[1], {
+    withProgress(message = "Analyzing gene pairs…", {
       Data_case_target = Data_case()
       if(!is.null(input$gene_group_analysis) && input$gene_group_analysis %in% c("Only cases with mutations in the gene set are analyzed", "Only cases without mutations in the gene set are analyzed")){
         Data_case_target = Data_case_target %>%
           dplyr::filter(C.CAT調査結果.基本項目.ハッシュID %in%
                           Data_report()$Tumor_Sample_Barcode)
       }
-      Data_case_target = Data_case_target %>%
-        dplyr::select(C.CAT調査結果.基本項目.ハッシュID,
-                      症例.基本情報.年齢,
-                      症例.基本情報.性別.名称.,
-                      症例.基本情報.がん種.OncoTree.,
-                      症例.基本情報.がん種.OncoTree..名称.,
-                      症例.基本情報.がん種.OncoTree.LEVEL1.,
-                      症例.検体情報.パネル.名称.,
-                      症例.背景情報.ECOG.PS.名称.,
-                      症例.背景情報.喫煙歴有無.名称.,
-                      症例.背景情報.アルコール多飲有無.名称.,
-                      症例.背景情報.重複がん有無.異なる臓器..名称.,
-                      症例.背景情報.多発がん有無.同一臓器..名称.
-        )
+      all_patients <- unique(Data_case_target$C.CAT調査結果.基本項目.ハッシュID)
+      filters <- case_summary_filters(input, Data_case_raw())
+      filters[["Variant scope"]] <- if (input$patho == "Only pathogenic muts") "Pathogenic variants only" else "All variants"
+      cohort <- list(count = length(all_patients), filters = filters, gene_count = 0L, pair_count = 0L)
+      if (!length(all_patients)) {
+        OUTPUT_DATA$mutual_exclusivity_cohort <- cohort
+        return(invisible(NULL))
+      }
       Data_MAF = Data_report() %>%
         dplyr::filter(
           !str_detect(Hugo_Symbol, ",") &
@@ -57,8 +52,12 @@ mutually_exclusive_logic <- function() {
       Data_MAF_target_dt <- unique(Data_MAF_target_dt, by = c("Tumor_Sample_Barcode", "Hugo_Symbol"))
       Gene_names <- unique(c(input$gene, names(sort(table(Data_MAF_target_dt$Hugo_Symbol), decreasing = TRUE))))
       Gene_names <- Gene_names[Gene_names %in% unique(Data_MAF_target_dt$Hugo_Symbol)]
-      Gene_names <- Gene_names[1:min(length(unique(Data_MAF_target_dt$Hugo_Symbol)), input$gene_no)]
-      Patient_names <- unique(Data_case_target$C.CAT調査結果.基本項目.ハッシュID)
+      Gene_names <- head(Gene_names, input$gene_no)
+      cohort$gene_count <- length(Gene_names)
+      if (cohort$gene_count < 2L) {
+        OUTPUT_DATA$mutual_exclusivity_cohort <- cohort
+        return(invisible(NULL))
+      }
       Mutation_matrix_dt <- dcast(Data_MAF_target_dt[Hugo_Symbol %in% Gene_names],
                                   Hugo_Symbol ~ Tumor_Sample_Barcode,
                                   fun.aggregate = length,
@@ -79,7 +78,6 @@ mutually_exclusive_logic <- function() {
         Mutation_matrix <- matrix(nrow = 0, ncol = ncol(Mutation_matrix),
                                   dimnames = list(NULL, colnames(Mutation_matrix)))
       }
-      all_patients <- unique(Data_case_target$C.CAT調査結果.基本項目.ハッシュID)
       missing_patients <- setdiff(all_patients, colnames(Mutation_matrix))
       if(length(missing_patients) > 0){
         additional_cols <- matrix(0, nrow = nrow(Mutation_matrix), ncol = length(missing_patients))
@@ -201,7 +199,9 @@ mutually_exclusive_logic <- function() {
           )
         )
         OUTPUT_DATA$figure_mutually_exclusive_Data_mut_ex = Data_mut_ex
+        cohort$pair_count <- nrow(Data_mut_ex_table)
       }
+      OUTPUT_DATA$mutual_exclusivity_cohort <- cohort
       incProgress(1 / 1)
     })
   })
@@ -209,57 +209,93 @@ mutually_exclusive_logic <- function() {
   gc()
 } 
 
-output$table_mutually_exclusive = DT::renderDataTable(server = TRUE,{
-  req(OUTPUT_DATA$figure_mutually_exclusive_Data_mut_ex_table)
-  create_datatable_with_confirm(OUTPUT_DATA$figure_mutually_exclusive_Data_mut_ex_table, "FELIS downloaded forest plot data in Mutual exclusivity tab")
+output$mutual_exclusivity_selection <- renderUI({
+  cohort_overview(OUTPUT_DATA$mutual_exclusivity_cohort)
 })
 
+output$mutual_exclusivity_ready <- renderText({
+  cohort <- req(OUTPUT_DATA$mutual_exclusivity_cohort)
+  if (cohort$pair_count > 0L) "yes" else "no"
+})
+shiny::outputOptions(output, "mutual_exclusivity_ready", suspendWhenHidden = FALSE)
 
-output$figure_mutually_exclusive_1 = renderGirafe({
-  req(OUTPUT_DATA$figure_mutually_exclusive_Data_mut_ex)
-  ggiraph::girafe(ggobj = OUTPUT_DATA$figure_mutually_exclusive_Data_mut_ex %>%
-                    ggplot(aes(x = Gene_1, y = Gene_2, fill = P_figure_NB)) +
-                    geom_tile_interactive(color = "white") +
-                    scale_fill_gradient2_interactive(low = "red", high = "blue", mid = "white",
-                                                     midpoint = 0, limit = c(-3, 3),  breaks = -3:3,
-                                                     labels = c("<-3", "-2", "-1", "0", "1", "2", ">3"),
-                                                     name = "-log10(P-value)", space = "Lab",
-                                                     na.value = "white") +
-                    geom_text_interactive(aes(label = P_signif_NB),
-                                          color = "black", size = 3)+
-                    scale_y_discrete(limits = rev(levels(OUTPUT_DATA$figure_mutually_exclusive_Data_mut_ex$Gene_2))) +
-                    theme_classic() +
-                    ggtitle("P value: Mutually exclusive (blue) or co-occurrence (red)\n*: p<0.001 for mutually exclusive, #: p<0.001 for co-occurrence") +
-                    theme(legend.key.width = unit(0.4, "cm"),  # 凡例の色バーの幅を狭く
-                          plot.title = element_text(size = 8, face = "bold"),         # タイトルのフォントサイズ
-                          axis.text.x = element_text(face = "italic", angle = 45, hjust = 1, size=10),
-                          axis.text.y = element_text(face = "italic", size=10),
-                          axis.title.x = element_text(size=10),
-                          axis.title.y = element_text(size=10),
-                          legend.title = element_text(size = 8),                      # 凡例タイトルのフォントサイズ
-                          legend.text = element_text(size = 8)),
-                  width_svg = 10, height_svg = 10, options = list(opts_sizing(rescale = FALSE)))})
-output$figure_mutually_exclusive_2 = renderGirafe({
-  req(OUTPUT_DATA$figure_mutually_exclusive_Data_mut_ex)
-  ggiraph::girafe(ggobj = OUTPUT_DATA$figure_mutually_exclusive_Data_mut_ex %>% 
-                    ggplot(aes(x = Gene_1, y = Gene_2, fill = OddsRatio_figure)) + 
-                    geom_tile_interactive(color = "white") + 
-                    scale_fill_gradient2_interactive(low = "red", high = "blue", mid = "white", 
-                                                     midpoint = 0, limit = c(-3, 3), breaks = -3:3,
-                                                     labels = c("<-3", "-2", "-1", "0", "1", "2", ">3"),
-                                                     name = "-log10(OddsRatio)", space = "Lab",
-                                                     na.value = "white")+
-                    geom_text_interactive(aes(label = P_signif_OR),
-                                          color = "black", size = 3)+
-                    scale_y_discrete(limits = rev(levels(OUTPUT_DATA$figure_mutually_exclusive_Data_mut_ex$Gene_2)))+
-                    theme_classic() +
-                    ggtitle("Odds ratio: Mutually exclusive (blue) or co-occurrence (red)\n*: p<0.001 for mutually exclusive, #: p<0.001 for co-occurrence") +
-                    theme(legend.key.width = unit(0.4, "cm"),  # 凡例の色バーの幅を狭く
-                          plot.title = element_text(size = 8, face = "bold"),         # タイトルのフォントサイズ
-                          axis.text.x = element_text(face = "italic", angle = 45, hjust = 1, size=10),
-                          axis.text.y = element_text(face = "italic", size=10),
-                          axis.title.x = element_text(size=10),
-                          axis.title.y = element_text(size=10),
-                          legend.title = element_text(size = 8),                      # 凡例タイトルのフォントサイズ
-                          legend.text = element_text(size = 8)),
-                  width_svg = 10, height_svg = 10, options = list(opts_sizing(rescale = FALSE)))})
+output$mutual_exclusivity_status <- renderUI({
+  cohort <- req(OUTPUT_DATA$mutual_exclusivity_cohort)
+  if (cohort$count > 0L && cohort$pair_count == 0L) {
+    message <- if (cohort$gene_count < 2L) {
+      "At least two genes with eligible variants are needed to compare gene pairs."
+    } else {
+      "No gene pairs could be estimated for these filters."
+    }
+    return(p(class = "case-summary-pending", message))
+  }
+  if (cohort$pair_count > 0L) {
+    p(class = "mutual-exclusivity-coverage",
+      sprintf("%s genes · %s gene pairs in the results",
+              format(cohort$gene_count, big.mark = ",", trim = TRUE),
+              format(cohort$pair_count, big.mark = ",", trim = TRUE)))
+  }
+})
+
+output$table_mutually_exclusive <- DT::renderDataTable(server = TRUE, {
+  data <- req(OUTPUT_DATA$figure_mutually_exclusive_Data_mut_ex_table)
+  req(nrow(data) > 0L)
+  names(data) <- c("Gene 1", "Gene 2", "P (lower tail)", "Both altered", "Gene 1 only",
+                   "Gene 2 only", "Neither altered", "Odds ratio", "99.9% CI lower", "99.9% CI upper")
+  create_datatable_with_confirm(
+    data, "FELIS downloaded forest plot data in Mutual exclusivity tab",
+    page_length = 25L, scroll_y = "55vh",
+    table_options = list(
+      lengthMenu = c(25, 50, 100),
+      language = list(search = "Search gene pairs", searchPlaceholder = "Gene symbol")
+    )
+  )
+})
+
+mutual_exclusivity_heatmap <- function(data, measure, marker, tooltip, legend, labels) {
+  marked <- data[nzchar(data[[marker]]), , drop = FALSE]
+  ggplot(data, aes(x = Gene_1, y = Gene_2)) +
+    ggiraph::geom_tile_interactive(aes(fill = .data[[measure]], tooltip = .data[[tooltip]]), colour = "white") +
+    ggplot2::geom_text(data = marked, aes(label = .data[[marker]]), size = 3) +
+    scale_fill_gradient2(low = "#b53638", high = "#244f9d", mid = "white", midpoint = 0,
+                         limits = c(-3, 3), breaks = -3:3, labels = labels,
+                         name = legend, na.value = "#eaf0f2") +
+    scale_x_discrete(drop = FALSE) +
+    scale_y_discrete(limits = rev(levels(data$Gene_2)), drop = FALSE) +
+    coord_equal() +
+    labs(x = "Gene 1", y = "Gene 2") +
+    theme_classic(base_size = 12) +
+    theme(axis.text.x = element_text(face = "italic", angle = 45, hjust = 1),
+          axis.text.y = element_text(face = "italic"),
+          legend.position = "bottom")
+}
+
+mutual_exclusivity_plot_data <- reactive({
+  data <- req(OUTPUT_DATA$figure_mutually_exclusive_Data_mut_ex)
+  data <- dplyr::filter(data, !is.na(P_value))
+  req(nrow(data) > 0L)
+  dplyr::mutate(
+    data,
+    probability_tip = sprintf("%s × %s\n下側確率 P  %s\n補数 1 − P  %s",
+                              Gene_1, Gene_2, formatC(P_value, digits = 4, format = "g"),
+                              formatC(1 - P_value, digits = 4, format = "g")),
+    odds_tip = sprintf("%s × %s\nオッズ比  %s", Gene_1, Gene_2,
+                       ifelse(is.na(OddsRatio), "算出不可", formatC(OddsRatio, digits = 4, format = "g")))
+  )
+})
+
+output$figure_mutually_exclusive_1 <- ggiraph::renderGirafe({
+  graph <- mutual_exclusivity_heatmap(
+    mutual_exclusivity_plot_data(), "P_figure_NB", "P_signif_NB", "probability_tip",
+    "Signed −log10(tail probability)", c("≤−3", "-2", "-1", "0", "1", "2", "≥3")
+  )
+  ggiraph::girafe(ggobj = graph, width_svg = 9, height_svg = 8)
+})
+
+output$figure_mutually_exclusive_2 <- ggiraph::renderGirafe({
+  graph <- mutual_exclusivity_heatmap(
+    mutual_exclusivity_plot_data(), "OddsRatio_figure", "P_signif_OR", "odds_tip",
+    "Odds ratio (log scale)", c("≥1,000", "100", "10", "1", "0.1", "0.01", "≤0.001")
+  )
+  ggiraph::girafe(ggobj = graph, width_svg = 9, height_svg = 8)
+})

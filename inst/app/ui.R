@@ -1295,30 +1295,89 @@ ui <- dashboardPage(
           downloadButton("download_mutation_data", "Download cohort CSV", class = "hidden")
         )
       ),
-      tabItem(tabName = "Mutualexclusivity",
-              strong("Figure for probability"),
-              girafeOutput('figure_mutually_exclusive_1',
-                           height = "1500px",
-                           width = "1500px"),
-              hr(),
-              strong("Figure for odds ratio"),
-              girafeOutput('figure_mutually_exclusive_2',
-                           height = "1500px",
-                           width = "1500px"),
-              hr(),
-              DT::dataTableOutput("table_mutually_exclusive"),
-              h6(paste0("Figure. Alterations among mutually exclusive or co-occurring pairs. The 30 genes with the highest frequency of oncogenic mutations were selected to determine ",
-                        "whether oncogenic mutations are likely to occur simultaneously between the two genes. Blue boxes indicates mutually exclusivity and red boxes indicates co-occurrence. ",
-                        "An asterisk shows a significant correlation (p < 0.001). Analysis was performed with Rediscover package in R language. Odds ratios were estimated by Fisher exact test. ",
-                        "An odds ratio less than 1 does not necessarily correspond to mutual exclusivity as evaluated by the negative binomial distribution. ",
-                        "This statement highlights that a low odds ratio (OR < 1) indicates a negative association between two events but does not inherently imply mutual exclusivity. ",
-                        "In statistical modeling, particularly with count data, the negative binomial distribution is often employed to account for overdispersion. However, the interpretation of ",
-                        "mutual exclusivity requires careful consideration beyond the OR value alone. ",
-                        "For instance, in the context of count data, the negative binomial regression model can be used to estimate the odds of an event occurring. ",
-                        "However, the OR derived from such models may not fully capture the complexity of mutual exclusivity between events. Factors such as overdispersion and the underlying data ",
-                        "distribution can influence the interpretation of the OR. ",
-                        "Therefore, while an OR less than 1 suggests a negative association, it should not be solely relied upon to infer mutual exclusivity, especially when using models like the",
-                        "negative binomial distribution. A comprehensive analysis considering the specific context and model assumptions is essential for accurate interpretation."))
+      tabItem(
+        tabName = "Mutualexclusivity",
+        div(
+          class = "felis-case-summary felis-mutual-exclusivity",
+          tags$style(HTML("
+            .felis-mutual-exclusivity .mutual-exclusivity-coverage {
+              color: var(--summary-muted);
+              margin: 12px 0;
+            }
+            .felis-mutual-exclusivity .mutual-exclusivity-results {
+              background: white;
+              border: 1px solid var(--summary-line);
+              border-radius: 9px;
+              padding: 16px;
+            }
+            .felis-mutual-exclusivity .mutual-exclusivity-guide {
+              margin: 14px 0;
+            }
+            .felis-mutual-exclusivity .mutual-exclusivity-guide summary {
+              cursor: pointer;
+              font-weight: 600;
+            }
+            .felis-mutual-exclusivity .mutual-exclusivity-guide p { margin: 8px 0 0; }
+            .felis-mutual-exclusivity .mutual-exclusivity-plot { overflow-x: auto; }
+            .felis-mutual-exclusivity .mutual-exclusivity-plot > div {
+              min-width: 540px;
+              max-width: 900px;
+              margin: auto;
+            }
+          ")),
+          div(
+            class = "case-summary-heading",
+            h2("Mutual exclusivity"),
+            actionButton("mutual_exclusivity_edit_settings", "Back to Settings", icon = icon("arrow-left"))
+          ),
+          uiOutput("mutual_exclusivity_selection"),
+          uiOutput("mutual_exclusivity_status"),
+          conditionalPanel(
+            condition = "output.mutual_exclusivity_ready === 'yes'",
+            div(
+              class = "mutual-exclusivity-results",
+              tabsetPanel(
+                id = "mutual_exclusivity_view",
+                tabPanel(
+                  "Probability",
+                  tags$details(
+                    class = "mutual-exclusivity-guide",
+                    tags$summary("How to read the probability plot"),
+                    p(lang = "ja",
+                      "遺伝子ごとの変異頻度と症例ごとの変異数を考慮したRediscoverのモデルで、2遺伝子の変異が同じ症例に現れる回数を評価します。"),
+                    p(lang = "ja",
+                      "青は期待より少ない方向（相互排他）、赤は多い方向（共起）です。青は下側確率P、赤はその補数1 − Pを使い、対応する値が小さいほど色が濃くなります。＊は排他側、#は共起側で0.001以下の組み合わせです。")
+                  ),
+                  div(class = "mutual-exclusivity-plot", girafeOutput("figure_mutually_exclusive_1", width = "100%"))
+                ),
+                tabPanel(
+                  "Odds ratio",
+                  tags$details(
+                    class = "mutual-exclusivity-guide",
+                    tags$summary("How to read the odds ratio plot"),
+                    p(lang = "ja",
+                      "4通りの症例数から推定したオッズ比を対数目盛で表示します。1が基準で、青（1未満）は2つの変異が同時に見つかりにくい方向、赤（1超）は見つかりやすい方向です。"),
+                    p(lang = "ja",
+                      "図の記号は、オッズ比の方向に対応するモデル側の確率が0.001未満の組み合わせを示します。推定の幅はResults tableの99.9%信頼区間で確認できます。")
+                  ),
+                  div(class = "mutual-exclusivity-plot", girafeOutput("figure_mutually_exclusive_2", width = "100%"))
+                ),
+                tabPanel(
+                  "Results table",
+                  tags$details(
+                    class = "mutual-exclusivity-guide",
+                    tags$summary("How to read the results table"),
+                    p(lang = "ja",
+                      "1行が1組の遺伝子です。Both alteredは両方に変異がある症例数、Gene 1 onlyとGene 2 onlyは片方だけに変異がある症例数、Neither alteredはどちらにも変異がない症例数です。"),
+                    p(lang = "ja",
+                      "P (lower tail)はProbabilityの図で使う下側確率です。0に近いと排他側、1に近いと共起側です。Odds ratioは99.9%信頼区間の下限と上限とあわせて確認できます。Search gene pairsに遺伝子名を入力すると表を絞り込めます。")
+                  ),
+                  DT::dataTableOutput("table_mutually_exclusive")
+                )
+              )
+            )
+          )
+        )
       ),
       tabItem(tabName = "Variantbyhistology",
               h6("Figure. Recurrent oncogenic mutations across subtypes. The 30 genes with the highest frequency of oncogenic mutations were displayed."),

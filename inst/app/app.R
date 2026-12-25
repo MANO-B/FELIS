@@ -140,6 +140,9 @@ server <- function(input, output, session) {
   observeEvent(input$patient_table_edit_settings, {
     updateTabItems(session, "tabs", selected = "Setting")
   })
+  observeEvent(input$mutual_exclusivity_edit_settings, {
+    updateTabItems(session, "tabs", selected = "Setting")
+  })
   observeEvent(input$tabs, {
     if (input$tabs == "Setting") {
       analysis_env <- new.env()
@@ -158,10 +161,8 @@ server <- function(input, output, session) {
                is.null(OUTPUT_DATA$oncoprint_Data_case_target_table)) {
       oncoprint_logic(include_patient_table = TRUE)
     } else if (input$tabs == "Mutualexclusivity" &&
-               is.null(OUTPUT_DATA$figure_mutually_exclusive_Data_mut_ex)) {
-      withProgress(message = "Data processing...", {
-        mutually_exclusive_logic()
-      })
+               is.null(OUTPUT_DATA$mutual_exclusivity_cohort)) {
+      mutually_exclusive_logic()
     } else if (input$tabs == "Variantbyhistology" &&
                is.null(OUTPUT_DATA$figure_mut_subtype_plot_Data_tmp)) {
       withProgress(message = "Data processing...", {
