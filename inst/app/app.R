@@ -118,6 +118,7 @@ server <- function(input, output, session) {
   source_app("CGP_benefit_analysis.R")
   source_app("survival_simuration.R")
   source_app("survival_CGP_analysis.R")
+  source_app("cgp_survival_summary.R")
   source_app("survival_CTx_analysis2.R")
   source_app("survival_CTx_analysis3.R")
   source_app("MacroAnchoredIPTW.R")
@@ -160,6 +161,9 @@ server <- function(input, output, session) {
     updateTabItems(session, "tabs", selected = "Setting")
   })
   observeEvent(input$heterogeneity_edit_settings, {
+    updateTabItems(session, "tabs", selected = "Setting")
+  })
+  observeEvent(input$cgp_summary_edit_settings, {
     updateTabItems(session, "tabs", selected = "Setting")
   })
   observeEvent(input$tabs, {
@@ -206,8 +210,9 @@ server <- function(input, output, session) {
       withProgress(message = "Data processing...", {
         CGP_benefit_analysis_logic()
       })
-    } else if (input$tabs %in% c("Survival_CGP_summary",
-                                 "SurvivalafterCGP",
+    } else if (input$tabs == "Survival_CGP_summary" && is.null(OUTPUT_DATA$CGP_summary_cohort)) {
+      survival_CGP_analysis_logic(summary_only = TRUE)
+    } else if (input$tabs %in% c("SurvivalafterCGP",
                                  "SurvivalandtreatmentafterCGP",
                                  "SurvivalafterCGPandmutationsforestplot",
                                  "HazardratioforsurvivalafterCGP_1",

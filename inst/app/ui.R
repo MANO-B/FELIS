@@ -1700,25 +1700,90 @@ ui <- dashboardPage(
         )
       ),
       tabItem(
-
-        "Survival_CGP_summary",
-
-        uiOutput("CGP_survival_summary"),
-
-        hr(),
-
-        h4("4. Cumulative incidence curves and numbers at risk"),
-
-        plotOutput(
-
-          "figure_CGP_survival_summary_CIF",
-
-          height = "650px",
-
-          width = "1000px"
-        ),
-
-        hr()
+        tabName = "Survival_CGP_summary",
+        div(
+          class = "felis-case-summary felis-cgp-summary",
+          tags$style(HTML("
+            .felis-cgp-summary .cgp-summary-metrics {
+              display: grid;
+              grid-template-columns: repeat(auto-fit, minmax(160px,1fr));
+              gap: 10px;
+              margin: 14px 0;
+            }
+            .felis-cgp-summary .cgp-summary-metrics > div,
+            .felis-cgp-summary .cgp-summary-results {
+              background: white;
+              border: 1px solid var(--summary-line);
+              border-radius: 9px;
+              padding: 14px;
+            }
+            .felis-cgp-summary .cgp-summary-metrics dd { font-size: 23px; font-weight: 650; }
+            .felis-cgp-summary .cgp-summary-guide { margin: 14px 0; }
+            .felis-cgp-summary .cgp-summary-guide summary { cursor: pointer; font-weight: 600; }
+            .felis-cgp-summary .cgp-summary-guide p { margin: 8px 0 0; }
+            .felis-cgp-summary .cgp-summary-table { overflow-x: auto; }
+            .felis-cgp-summary .cgp-summary-table thead th { background: #f3f7f7; white-space: nowrap; }
+            .felis-cgp-summary .cgp-summary-table td,
+            .felis-cgp-summary .cgp-summary-table thead th:not(:first-child) { text-align: right; }
+            .felis-cgp-summary .cgp-summary-plot { overflow-x: auto; }
+            .felis-cgp-summary .cgp-summary-plot > div { min-width: 460px; }
+          ")),
+          div(
+            class = "case-summary-heading",
+            h2("Survival after CGP · Summary"),
+            actionButton("cgp_summary_edit_settings", "Back to Settings", icon = icon("arrow-left"))
+          ),
+          uiOutput("cgp_summary_selection"),
+          uiOutput("cgp_summary_metrics"),
+          div(
+            class = "cgp-summary-results",
+            tabsetPanel(
+              id = "cgp_summary_view",
+              tabPanel(
+                "Overall survival",
+                tags$details(
+                  class = "cgp-summary-guide",
+                  tags$summary("How to read the survival curve"),
+                  p(lang = "ja",
+                    "横軸はCGP登録からの月数、縦軸はその時点で生存している推定確率です。Kaplan–Meier曲線は死亡が観測された時点で下がり、＋は生存が最後に確認された打ち切り時点を示します。"),
+                  p(lang = "ja",
+                    "Number at riskは、各月の直前に生存し、まだ追跡対象だった症例数です。追跡対象が少ない時点では、推定値と症例数をあわせて確認してください。")
+                ),
+                div(class = "cgp-summary-plot", plotOutput("figure_CGP_summary_OS", height = "420px")),
+                uiOutput("cgp_summary_OS_risk")
+              ),
+              tabPanel(
+                "Cumulative incidence",
+                tags$details(
+                  class = "cgp-summary-guide",
+                  tags$summary("How to read cumulative incidence and risk counts"),
+                  p(lang = "ja",
+                    "CGP登録から各時点までに、推奨治療を開始した確率を青、推奨治療の開始前に死亡した確率を赤で示します。治療開始前の死亡を競合イベントとして扱い、打ち切りも考慮して推定します。"),
+                  p(lang = "ja",
+                    "この図のNumber at riskは、各月の直前に推奨治療の開始・死亡のどちらもなく、まだ追跡対象だった症例数です。治療開始・死亡・打ち切りの行は、その時点までの観測件数の累計です。")
+                ),
+                div(class = "cgp-summary-plot", plotOutput("figure_CGP_survival_summary_CIF", height = "420px")),
+                uiOutput("cgp_summary_CIF_risk"),
+                uiOutput("cgp_summary_estimates")
+              ),
+              tabPanel(
+                "Cohort and exclusions",
+                tags$details(
+                  class = "cgp-summary-guide",
+                  tags$summary("How cases enter each analysis"),
+                  p(lang = "ja",
+                    "全生存曲線には、CGP登録後の追跡期間と死亡フラグが有効な症例を使います。累積発生率では、追跡期間を確認した後、治療状況と治療開始日の整合性も確認します。"),
+                  p(lang = "ja",
+                    "上部の症例数はSettingsの条件で選ばれた全症例、ここで表示する件数は各解析段階の症例数です。除外理由の表には、競合リスク解析の追加確認で除外された理由を示します。")
+                ),
+                uiOutput("CGP_survival_summary")
+              )
+            )
+          ),
+          p(class = "case-summary-note",
+            tags$a(href = "https://pmc.ncbi.nlm.nih.gov/articles/PMC4741409/",
+                   "Methods reference: Survival analysis with competing risks"))
+        )
       ),
       tabItem("SurvivalafterCGP",
               h5("Survival difference will be evaluated with restricted mean survival time in this section. Analysis with hazard ratio is also provided in 'Overall survival with risk-set adjustment' section (Survival analysis start date = CGP test date)."),
