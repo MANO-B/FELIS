@@ -699,32 +699,3 @@ custering_analysis_logic <- function(basic_only = FALSE) {
   rm(analysis_env)
   gc()
 }
-
-
-output$figure_entropy = renderGirafe({
-  req(OUTPUT_DATA$clustering_Summary_Table)
-  req(OUTPUT_DATA$clustering_Data_entropy)
-   g1 = ggplot(OUTPUT_DATA$clustering_Summary_Table, aes(x=Diseases, y=entropy, fill="black")) +
-    geom_point(stat = "identity") +
-    coord_flip() +
-    theme_classic() +
-    theme(legend.position = "none")
-
-  g3 = ggplot(OUTPUT_DATA$clustering_Data_entropy, aes(x=Disease, y=samples,tooltip = tooltip_text, fill=cluster)) +
-    geom_bar_interactive(stat = "identity", position = "fill") +
-    scale_fill_gradientn_interactive(colours = c("green", "black", "magenta", "darkred", "orange", "blue", "yellow")) +
-    coord_flip() +
-    theme_classic() +
-    theme(
-      legend.position = "right",
-      legend.box = "vertical",
-      legend.text = element_text(size = 8),
-      legend.title = element_text(size = 10),
-      legend.key.size = unit(0.5, "lines"),
-      plot.margin = margin(10, 10, 10, 10)
-    )
-  combined <- cowplot::plot_grid(g1, g3, rel_widths = c(1, 2), nrow = 1)
-  height_svg = 1.2 + length(unique(OUTPUT_DATA$clustering_Data_entropy$Disease))*0.15
-
-  girafe(ggobj = combined, width_svg = 12, height_svg = height_svg)
-})

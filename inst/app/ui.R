@@ -1595,10 +1595,46 @@ ui <- dashboardPage(
             tags$a(href = "https://doi.org/10.1111/cas.16050", "Related study by Mochizuki et al."))
         )
       ),
-      tabItem("Heterogeneitywithinhistologictypes",
-              girafeOutput('figure_entropy'),
-              hr(),
-              h6("Figure. Unsupervised clustering based on oncogenic mutations. For each histology, the percentage of cases belonging to one of the clusters is shown as a bar graph. Characteristic oncogenic mutations were found in each cluster. There was a tendency for each histologic type to cluster in specific clusters. Heterogeneity of genetic variation within histologic types was assessed by Shannon's entropy. Low Shannon entropy values indicate that the genetic mutation pattern of the tumor is uniform, while high values indicate diversity.")
+      tabItem(
+        tabName = "Heterogeneitywithinhistologictypes",
+        div(
+          class = "felis-case-summary felis-heterogeneity",
+          tags$style(HTML("
+            .felis-heterogeneity .heterogeneity-coverage { color: var(--summary-muted); margin: 12px 0; }
+            .felis-heterogeneity .heterogeneity-guide summary { cursor: pointer; font-weight: 600; }
+            .felis-heterogeneity .heterogeneity-guide p { margin: 8px 0 0; }
+            .felis-heterogeneity .heterogeneity-guide + .heterogeneity-guide { margin-top: 12px; }
+            .felis-heterogeneity .heterogeneity-plot { overflow-x: auto; }
+            .felis-heterogeneity .heterogeneity-plot > div { min-width: 720px; }
+          ")),
+          div(
+            class = "case-summary-heading",
+            h2("Heterogeneity within histologic types"),
+            actionButton("heterogeneity_edit_settings", "Back to Settings", icon = icon("arrow-left"))
+          ),
+          uiOutput("heterogeneity_selection"),
+          uiOutput("heterogeneity_status"),
+          div(
+            class = "case-summary-controls",
+            tags$details(
+              class = "heterogeneity-guide",
+              tags$summary("How to read the cluster composition"),
+              p(lang = "ja",
+                "左の棒は組織型ごとのクラスター構成です。色は凡例にある変異クラスターを示し、各色の長さはそのクラスターに属する症例の割合です。"),
+              p(lang = "ja",
+                "分母は同じ組織型でクラスターが割り当てられた症例数で、行見出しの n に表示します。棒にカーソルを合わせると、内訳の症例数と割合を確認できます。")
+            ),
+            tags$details(
+              class = "heterogeneity-guide",
+              tags$summary("How to read Shannon entropy"),
+              p(lang = "ja",
+                "右の点は同じ組織型のShannon entropyです。単位はbitsで、全症例が1つのクラスターに集中すると0、2つのクラスターに半数ずつ分かれると1です。"),
+              p(lang = "ja",
+                "値が大きいほど、症例が複数のクラスターに分かれ、各クラスターの割合が均等に近いことを示します。組織型間で比較するときは、症例数 n もあわせて確認できます。")
+            )
+          ),
+          div(class = "heterogeneity-plot", girafeOutput("figure_entropy", width = "100%"))
+        )
       ),
       tabItem(
         tabName = "Frequencyofpatientswithtargetedtherapy",
