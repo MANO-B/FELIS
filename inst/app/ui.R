@@ -1379,10 +1379,47 @@ ui <- dashboardPage(
           )
         )
       ),
-      tabItem(tabName = "Variantbyhistology",
-              h6("Figure. Recurrent oncogenic mutations across subtypes. The 30 genes with the highest frequency of oncogenic mutations were displayed."),
-              hr(),
-              girafeOutput('figure_mut_subtype_plot')
+      tabItem(
+        tabName = "Variantbyhistology",
+        div(
+          class = "felis-case-summary felis-variant-histology",
+          tags$style(HTML("
+            .felis-variant-histology .variant-histology-coverage {
+              color: var(--summary-muted);
+              margin: 12px 0;
+            }
+            .felis-variant-histology .variant-histology-guide summary {
+              cursor: pointer;
+              font-weight: 600;
+            }
+            .felis-variant-histology .variant-histology-guide p { margin: 8px 0 0; }
+            .felis-variant-histology .variant-histology-plot { overflow-x: auto; }
+          ")),
+          div(
+            class = "case-summary-heading",
+            h2("Variant rate by histology"),
+            actionButton("variant_histology_edit_settings", "Back to Settings", icon = icon("arrow-left"))
+          ),
+          uiOutput("variant_histology_selection"),
+          uiOutput("variant_histology_status"),
+          div(
+            class = "case-summary-controls",
+            h3("Variant rates by gene and histology"),
+            tags$details(
+              class = "variant-histology-guide",
+              tags$summary("How to read the heatmap"),
+              p(lang = "ja",
+                "横軸は遺伝子・マーカー、縦軸は組織型グループです。組織型の横にある n は、そのグループの対象症例数です。"),
+              p(lang = "ja",
+                "セルの変異率は、その遺伝子・マーカーに該当する変異がある症例数を、同じ組織型の対象症例数で割った割合です。同じ症例に複数の該当変異があっても1例として数えます。"),
+              p(lang = "ja",
+                "凡例は全組織型で共通の0〜100%です。白は0%で、青が濃いほど変異率が高いことを示します。セルにカーソルを合わせると、変異ありの症例数、分母、変異率を確認できます。"),
+              p(lang = "ja",
+                "表示する組織型グループが50を超える場合は、OncoTreeの臓器グループにまとめます。")
+            )
+          ),
+          div(class = "variant-histology-plot", girafeOutput("figure_mut_subtype_plot", width = "100%"))
+        )
       ),
       tabItem("Basicdata",
               plotOutput('figure_base',

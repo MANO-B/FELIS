@@ -143,6 +143,9 @@ server <- function(input, output, session) {
   observeEvent(input$mutual_exclusivity_edit_settings, {
     updateTabItems(session, "tabs", selected = "Setting")
   })
+  observeEvent(input$variant_histology_edit_settings, {
+    updateTabItems(session, "tabs", selected = "Setting")
+  })
   observeEvent(input$tabs, {
     if (input$tabs == "Setting") {
       analysis_env <- new.env()
@@ -164,10 +167,8 @@ server <- function(input, output, session) {
                is.null(OUTPUT_DATA$mutual_exclusivity_cohort)) {
       mutually_exclusive_logic()
     } else if (input$tabs == "Variantbyhistology" &&
-               is.null(OUTPUT_DATA$figure_mut_subtype_plot_Data_tmp)) {
-      withProgress(message = "Data processing...", {
-        mut_subtype_logic()
-      })
+               is.null(OUTPUT_DATA$variant_histology_cohort)) {
+      mut_subtype_logic()
     } else if (input$tabs %in% c("Basicdata",
                                  "Frequencyofpatientswithtargetedtherapy",
                                  "Clusterandhistologyrelationship",
