@@ -119,6 +119,7 @@ server <- function(input, output, session) {
   source_app("survival_simuration.R")
   source_app("survival_CGP_analysis.R")
   source_app("cgp_survival_summary.R")
+  source_app("cgp_survival_curves.R")
   source_app("survival_CTx_analysis2.R")
   source_app("survival_CTx_analysis3.R")
   source_app("MacroAnchoredIPTW.R")
@@ -164,6 +165,9 @@ server <- function(input, output, session) {
     updateTabItems(session, "tabs", selected = "Setting")
   })
   observeEvent(input$cgp_summary_edit_settings, {
+    updateTabItems(session, "tabs", selected = "Setting")
+  })
+  observeEvent(input$cgp_curves_edit_settings, {
     updateTabItems(session, "tabs", selected = "Setting")
   })
   observeEvent(input$tabs, {

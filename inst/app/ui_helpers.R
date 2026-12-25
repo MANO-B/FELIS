@@ -952,29 +952,6 @@ output$select_Bayes_mutation_no = renderUI({
 
 
 
-output$select_color_var_surv_CGP = renderUI({
-  radioButtons(
-    inputId = "color_var_surv_CGP",
-    label = "Grouped by",
-    choices = c("Entire cohort" = "entire",
-                "Treatment option" = "treat_option",
-                "Only pationts with treatment option" = "treat_option_pos",
-                "Treatment option and treatment after CGP" = "treat_group",
-                "Treatment after CGP in detail" = "treat_group_2",
-                "Treatment after CGP, simple" = "treat_group_3",
-                "Treatment lines before CGP" = "treat_group_4",
-                "Best treatment effect before CGP" = "treat_group_5",
-                "Recommended vs not-recommended treatment" = "treat_group_6",
-                "ECOG Performance status" = "treat_group_7",
-                "ECOG Performance status (unknown patients excluded)" = "treat_group_8",
-                "Diagnosis" = "treat_group_9",
-                "Panel" = "treat_group_10",
-                "Best evidence level" = "treat_group_11",
-                "Test year" = "treat_group_12"
-    ),
-    selected = "entire")
-})
-
 output$select_propensity_survival_CGP = renderUI({
   pickerInput(
     inputId = "propensity_survival_CGP",

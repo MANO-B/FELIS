@@ -1785,17 +1785,82 @@ ui <- dashboardPage(
                    "Methods reference: Survival analysis with competing risks"))
         )
       ),
-      tabItem("SurvivalafterCGP",
-              h5("Survival difference will be evaluated with restricted mean survival time in this section. Analysis with hazard ratio is also provided in 'Overall survival with risk-set adjustment' section (Survival analysis start date = CGP test date)."),
-              h6("Figure. Survival analysis after CGP test using the conventional Kaplan–Meier estimator, log–rank test were undertaken with survival package for R. EP: expert panel. RMST, restricted mean survival time."),
-              htmlOutput("select_color_var_surv_CGP"),
-              hr(),
-              plotOutput('figure_surv_CGP',
-                         height = "800px",
-                         width = "800px"),
-              hr(),
-              h6("Raw data"),
-              DT::dataTableOutput("figure_survival_CGP_3_rawdata")
+      tabItem(
+        tabName = "SurvivalafterCGP",
+        div(
+          class = "felis-case-summary felis-cgp-summary felis-cgp-curves",
+          tags$style(HTML("
+            .felis-cgp-curves .cgp-curve-coverage { color: var(--summary-muted); margin: 8px 0; }
+            .felis-cgp-curves .cgp-curve-panel { margin-top: 16px; }
+            .felis-cgp-curves .cgp-summary-plot + div { margin-top: 12px; }
+            .felis-cgp-curves .cgp-summary-table + .cgp-summary-table { margin-top: 12px; }
+          ")),
+          div(
+            class = "case-summary-heading",
+            h2("Survival and clinical information"),
+            actionButton("cgp_curves_edit_settings", "Back to Settings", icon = icon("arrow-left"))
+          ),
+          uiOutput("cgp_curves_selection"),
+          div(
+            class = "case-summary-controls",
+            h3("Curve grouping"),
+            uiOutput("cgp_curves_grouping"),
+            uiOutput("cgp_curves_coverage"),
+            tags$details(
+              class = "cgp-summary-guide",
+              tags$summary("How grouping works"),
+              p(lang = "ja",
+                "Group curves byで色分けする項目を選びます。設定によっては対象がさらに絞られるため、この図に含まれる実症例数を設定の下に表示します。"),
+              p(lang = "ja",
+                "診断別では症例数の多い最大7診断に全体の参照曲線を重ねます。全体曲線には個別の診断群も含まれます。治療実施状況別の曲線では、登録後の治療情報を使って群分けしています。")
+            )
+          ),
+          div(
+            class = "cgp-summary-results cgp-curve-panel",
+            tabsetPanel(
+              id = "cgp_curves_view",
+              tabPanel(
+                "Survival curve",
+                tags$details(
+                  class = "cgp-summary-guide",
+                  tags$summary("How to read the Kaplan–Meier curve and risk set"),
+                  p(lang = "ja",
+                    "横軸はCGP登録後の月数、縦軸は生存確率の推定値です。線は死亡が観測された時点で下がり、＋は最終観察などによる打ち切りを表します。色と凡例は上で選んだ群に対応します。"),
+                  p(lang = "ja",
+                    "Number at riskは、各時点の直前に生存し追跡対象だった症例数です。曲線の後半を読むときは、時点ごとの症例数もあわせて確認してください。")
+                ),
+                div(class = "cgp-summary-plot", plotOutput("figure_surv_CGP", height = "490px")),
+                uiOutput("cgp_curves_risk")
+              ),
+              tabPanel(
+                "RMST and comparisons",
+                tags$details(
+                  class = "cgp-summary-guide",
+                  tags$summary("How to read RMST and group comparisons"),
+                  p(lang = "ja",
+                    "RMSTは、CGP登録から指定時点までの平均生存日数に相当し、Kaplan–Meier曲線の下の面積で求めます。2群が重ならない場合に共通の期間で比較し、実際に使った期間と引き算の順序を表示します。"),
+                  p(lang = "ja",
+                    "希望する期間はSettingsで指定できます。いずれかの群の追跡が短い場合は比較期間を短縮します。生存期間中央値の欄が「—」の場合、その値は推定できていません。群間差は観察データ上の比較として読みます。")
+                ),
+                h4("Restricted mean survival time"),
+                uiOutput("cgp_curves_rmst"),
+                h4("Median survival and group comparisons"),
+                uiOutput("cgp_curves_comparisons")
+              ),
+              tabPanel(
+                "Eligible cohort data",
+                tags$details(
+                  class = "cgp-summary-guide",
+                  tags$summary("Which cases appear in this table"),
+                  p(lang = "ja", "追跡条件を満たした症例の一覧です。上の群分けで描画対象を絞った場合も、ここには群分け前の対象症例を表示します。")
+                ),
+                div(class = "cgp-summary-table", DT::dataTableOutput("figure_survival_CGP_3_rawdata"))
+              )
+            )
+          ),
+          p(class = "case-summary-note",
+            tags$a(href = "https://pmc.ncbi.nlm.nih.gov/articles/PMC9081686/", "Methods reference: Restricted mean survival time"))
+        )
       ),
       tabItem("SurvivalandtreatmentafterCGP",
               h6("Figure. Survival analysis after CGP test using the conventional Kaplan–Meier estimator, log–rank test were undertaken with survival package for R. EP: expert panel. RMST, restricted mean survival time."),
