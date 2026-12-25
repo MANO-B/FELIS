@@ -607,11 +607,25 @@ custering_analysis_logic <- function(basic_only = FALSE) {
         x$Cancers = factor(x$Cancers)
         x_max_patients = max(x$Patients)
 
+        treatment_by_level <- data_figure %>%
+          dplyr::filter(Level %in% c("A", "B", "C", "D", "E")) %>%
+          dplyr::inner_join(
+            Data_case_target %>%
+              dplyr::select(Tumor_Sample_Barcode = C.CAT調査結果.基本項目.ハッシュID, EP_option, EP_treat) %>%
+              dplyr::distinct(Tumor_Sample_Barcode, .keep_all = TRUE),
+            by = "Tumor_Sample_Barcode",
+            relationship = "one-to-one"
+          ) %>%
+          dplyr::group_by(Cancers, Level) %>%
+          dplyr::summarise(
+            Patients_with_treatment_option = sum(EP_option == 1, na.rm = TRUE),
+            Patients_received_recommended_treatment = sum(EP_treat == 1, na.rm = TRUE),
+            .groups = "drop"
+          )
+
         y <- data.frame(
           Cancers   = rep(Diseases,5),
           Patients   = rep(Total_pts,5),
-          Patients_with_treatment_option   = rep(round(Total_pts*Num_Option, digits = 0),5),
-          Patients_received_recommended_treatment   = rep(round(Total_pts*Num_Receive_Tx, digits = 0),5),
           Level = c(rep("A", length(Diseases)),
                     rep("B", length(Diseases)),
                     rep("C", length(Diseases)),
@@ -624,8 +638,14 @@ custering_analysis_logic <- function(basic_only = FALSE) {
                                            round(Total_pts*Num_E, digits = 0)),
           weight = c(Num_A, Num_B, Num_C, Num_D, Num_E)
         )
-        y$Cancers = factor(y$Cancers)
-        y$Level = factor(y$Level)
+        y <- y %>%
+          dplyr::left_join(treatment_by_level, by = c("Cancers", "Level")) %>%
+          dplyr::mutate(
+            Cancers = factor(Cancers),
+            Level = factor(Level),
+            Patients_with_treatment_option = dplyr::coalesce(Patients_with_treatment_option, 0L),
+            Patients_received_recommended_treatment = dplyr::coalesce(Patients_received_recommended_treatment, 0L)
+          )
         y$percent <- y$Patients_with_evidence_level / y$Patients
         y$tooltip <- paste0(
           "Cancer type: ", y$Cancers, "\n",
