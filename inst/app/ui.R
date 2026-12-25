@@ -1522,16 +1522,68 @@ ui <- dashboardPage(
               hr(),
               h6("Figure. Unsupervised clustering based on oncogenic mutations. For each histology, the percentage of cases belonging to one of the clusters is shown as a bar graph. Characteristic oncogenic mutations were found in each cluster. There was a tendency for each histologic type to cluster in specific clusters. Heterogeneity of genetic variation within histologic types was assessed by Shannon's entropy. Low Shannon entropy values indicate that the genetic mutation pattern of the tumor is uniform, while high values indicate diversity.")
       ),
-      tabItem("Frequencyofpatientswithtargetedtherapy",
-              htmlOutput("select_figure_drug_evidence_var"),
-              girafeOutput('figure_drug_evidence',
-                           height = "1000px",
-                           width = "1000px"),
-              hr(),
-              DT::dataTableOutput("table_drug_evidence_y"),
-              DT::dataTableOutput("table_drug_evidence_z"),
-              DT::dataTableOutput("table_evidence"),
-              h6("Figure. Level of evidence for targeted therapy for detected gene mutations. The highest level of evidence was extracted for each patient. Evidence levels of C-CAT are defined as A for biomarkers that predict a response to Japanese Pharmaceuticals and Medical Devices Agency (PMDA)– or FDA-approved therapies or are described in professional guidelines, B for biomarkers that predict a response based on well-powered studies with consensus of experts in the field, C for biomarkers that predict a response to therapies approved by the PMDA or FDA in another type of tumor or that predict a response based on clinical studies, D for biomarkers that predict a response based on case reports, E for biomarkers that show plausible therapeutic significance based on preclinical studies.")
+      tabItem(
+        tabName = "Frequencyofpatientswithtargetedtherapy",
+        div(
+          class = "felis-case-summary felis-targeted-therapy",
+          tags$style(HTML("
+            .felis-targeted-therapy .targeted-therapy-coverage { color: var(--summary-muted); margin: 12px 0; }
+            .felis-targeted-therapy .targeted-therapy-guide { margin: 10px 0; }
+            .felis-targeted-therapy .targeted-therapy-guide summary { cursor: pointer; font-weight: 600; }
+            .felis-targeted-therapy .targeted-therapy-guide p { margin: 8px 0 0; }
+            .felis-targeted-therapy .targeted-therapy-levels { padding-left: 20px; margin: 8px 0; }
+            .felis-targeted-therapy .targeted-therapy-plot { overflow-x: auto; }
+            .felis-targeted-therapy .targeted-therapy-plot > div { min-width: 620px; margin: auto; }
+          ")),
+          div(
+            class = "case-summary-heading",
+            h2("Targeted therapy evidence"),
+            actionButton("targeted_therapy_edit_settings", "Back to Settings", icon = icon("arrow-left"))
+          ),
+          uiOutput("targeted_therapy_selection"),
+          uiOutput("targeted_therapy_status"),
+          div(
+            class = "case-summary-controls",
+            h3("Evidence by group"),
+            radioButtons("figure_drug_evidence_var", "Group by",
+                         choices = c("Histology" = "Cancers", "Mutation cluster" = "cluster"),
+                         selected = "Cancers", inline = TRUE),
+            tags$details(
+              class = "targeted-therapy-guide",
+              tags$summary("How to read the chart"),
+              p(lang = "ja",
+                "棒の長さは治療候補のエビデンスがA〜Eに該当する症例の割合です。症例ごとに集計対象となった最上位のレベルを1つ使い、色で区別します。灰色はA〜Eに集計されなかった症例の割合です。"),
+              p(lang = "ja",
+                "各行の n は分母です。HistologyではSettingsで選択した同じ組織型の全症例、Mutation clusterではそのクラスターに含まれる全症例が分母です。色の区分にカーソルを合わせると、該当症例数・分母・割合を確認できます。"),
+              p(lang = "ja",
+                "エキスパートパネルで治療を推奨された件数と実際に推奨治療を受けた件数は、Histologyの集計表に別列で表示します。これらは組織型ごとの件数で、レベルごとの行に同じ値が表示されます。")
+            ),
+            tags$details(
+              class = "targeted-therapy-guide",
+              tags$summary("What the evidence levels mean"),
+              div(
+                lang = "ja",
+                tags$ul(
+                  class = "targeted-therapy-levels",
+                  tags$li(strong("A"), " 同じがん種の承認治療や診療ガイドラインに基づく根拠"),
+                  tags$li(strong("B"), " 同じがん種での信頼性の高い臨床研究と専門家の合意"),
+                  tags$li(strong("C"), " 他のがん種での根拠や小規模な臨床試験など"),
+                  tags$li(strong("D"), " 症例報告に基づく根拠"),
+                  tags$li(strong("E"), " 前臨床試験に基づく根拠")
+                ),
+                p("詳しい分類は国立がん研究センターの説明書をご覧ください。",
+                  tags$a(href = "https://www.ncc.go.jp/jp/c_cat/jitsumushya/020/C-CAT_20260529.pdf#page=18",
+                         "C-CAT調査結果説明書"))
+              )
+            )
+          ),
+          div(class = "targeted-therapy-plot", girafeOutput("figure_drug_evidence", width = "100%")),
+          div(
+            class = "case-summary-controls",
+            h3("Summary table"),
+            div(class = "case-summary-table", DT::dataTableOutput("table_targeted_therapy"))
+          )
+        )
       ),
       tabItem(
 

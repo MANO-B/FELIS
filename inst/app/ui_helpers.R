@@ -896,14 +896,6 @@ output$input_censor_rate = renderUI({
                max = 1,
                step = 0.1)
 })
-output$select_figure_drug_evidence_var = renderUI({
-  radioButtons(
-    inputId = "figure_drug_evidence_var",
-    label = "Grouped by",
-    choices = c("Cluster" = "cluster",
-                "Histology" = "Cancers"),
-    selected = "Cancers")
-})
 output$select_color_var_cluster = renderUI({
   radioButtons(
     inputId = "color_var_cluster",

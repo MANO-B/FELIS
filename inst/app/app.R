@@ -112,6 +112,7 @@ server <- function(input, output, session) {
   source_app("mut_subtype.R")
   source_app("custering_analysis.R")
   source_app("basic_data.R")
+  source_app("targeted_therapy.R")
   source_app("CGP_benefit_analysis.R")
   source_app("survival_simuration.R")
   source_app("survival_CGP_analysis.R")
@@ -148,6 +149,9 @@ server <- function(input, output, session) {
     updateTabItems(session, "tabs", selected = "Setting")
   })
   observeEvent(input$basic_data_edit_settings, {
+    updateTabItems(session, "tabs", selected = "Setting")
+  })
+  observeEvent(input$targeted_therapy_edit_settings, {
     updateTabItems(session, "tabs", selected = "Setting")
   })
   observeEvent(input$tabs, {

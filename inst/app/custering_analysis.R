@@ -716,14 +716,6 @@ output$table_mutation = DT::renderDataTable(server = TRUE,{
   req(OUTPUT_DATA$clustering_testSummary_mutation)
   create_datatable_with_confirm(OUTPUT_DATA$clustering_testSummary_mutation, "FELIS downloaded mutation cluster data in UMAP clustering based on mutations tab")
 })
-output$table_drug_evidence_y = DT::renderDataTable(server = TRUE,{
-  req(OUTPUT_DATA$clustering_y)
-  create_datatable_with_confirm(OUTPUT_DATA$clustering_y, "FELIS downloaded disease data in Frequency of patients with targeted therapy tab")
-})
-output$table_drug_evidence_z = DT::renderDataTable(server = TRUE,{
-  req(OUTPUT_DATA$clustering_z)
-  create_datatable_with_confirm(OUTPUT_DATA$clustering_z, "FELIS downloaded mutation data in Frequency of patients with targeted therapy tab")
-})
 output$figure_entropy = renderGirafe({
   req(OUTPUT_DATA$clustering_Summary_Table)
   req(OUTPUT_DATA$clustering_Data_entropy)
@@ -750,90 +742,6 @@ output$figure_entropy = renderGirafe({
   height_svg = 1.2 + length(unique(OUTPUT_DATA$clustering_Data_entropy$Disease))*0.15
 
   girafe(ggobj = combined, width_svg = 12, height_svg = height_svg)
-})
-
-output$figure_drug_evidence = renderGirafe({
-  req(input$figure_drug_evidence_var)
-  req(OUTPUT_DATA$clustering_y)
-  if(input$figure_drug_evidence_var == "Cancers"){
-    req(OUTPUT_DATA$clustering_y)
-    max_weight <- 1
-    girafe(ggobj =
-             ggplot(OUTPUT_DATA$clustering_y, aes(
-               x = reorder(Cancers, desc(Cancers)),
-               y = weight,
-               fill = reorder(Level, desc(Level)),
-               tooltip = tooltip,     # ツールチップを渡す
-               data_id = paste0(Cancers, "_", Level)  # ハイライト用ID
-             )) +
-             geom_bar_interactive(stat = "identity") +
-             geom_text(
-               data = OUTPUT_DATA$clustering_y %>%
-                 dplyr::group_by(Cancers) %>%
-                 dplyr::summarise(total_patients = unique(Patients)),
-               aes(
-                 x = Cancers,
-                 y = max_weight * 1.02,  # 横方向に102%の位置
-                 label = total_patients
-               ),
-               inherit.aes = FALSE,
-               hjust = 0                # 左寄せ
-             ) +
-             scale_y_continuous(
-               limits = c(0, 1.15),                       # 割合なら0〜1
-               breaks = seq(0, 1, 0.25),
-               labels = scales::percent_format(accuracy = 1)
-             ) +
-             scale_fill_nejm() +
-             theme_bw() +
-             labs(
-               y = "Frequency of druggable mutation",
-               x = "Cancer type",
-               fill = "Evidence level"
-             ) +
-             coord_flip() +
-             guides(fill = guide_legend(reverse = TRUE)),
-           width_svg = 8,
-           height_svg = 0.6 + length(unique(OUTPUT_DATA$clustering_y$Cancers))*0.15,
-           options = list(
-             opts_tooltip(opacity = 0.9, css = "background-color:white; padding:5px; border:1px solid black;"),
-             opts_hover(css = "fill-opacity:0.7;cursor:pointer;")
-           ))
-  } else if(input$figure_drug_evidence_var == "cluster"){
-    req(OUTPUT_DATA$clustering_z)
-    girafe(ggobj =
-             ggplot(OUTPUT_DATA$clustering_z, aes(
-               x = reorder(Clusters, desc(Clusters)),
-               y = weight,
-               fill = reorder(Level, desc(Level)),
-               tooltip = tooltip,     # ツールチップを渡す
-               data_id = paste0(Clusters, "_", Level)  # ハイライト用ID
-             )) +
-             geom_bar_interactive(stat = "identity") +
-             geom_text(
-               data = OUTPUT_DATA$clustering_z %>% dplyr::group_by(Clusters) %>%
-                 dplyr::summarise(total_patients = unique(Patients)),
-               aes(x = Clusters, y = 1, label = total_patients),
-               inherit.aes = FALSE,
-               hjust = -0.3) +
-             expand_limits(y = 1.05) +
-             scale_y_continuous(labels = percent) +
-             scale_fill_nejm() +
-             theme_bw() +
-             labs(
-               y = "Frequency of druggable mutation",
-               x = "Cluster",
-               fill = "Evidence level"
-             ) +
-             coord_flip() +
-             guides(fill = guide_legend(reverse = TRUE)),
-           width_svg = 8,
-           height_svg = 0.6 + length(unique(OUTPUT_DATA$clustering_z$Clusters))*0.15,
-           options = list(
-             opts_tooltip(opacity = 0.9, css = "background-color:white; padding:5px; border:1px solid black;"),
-             opts_hover(css = "fill-opacity:0.7;cursor:pointer;")
-           ))
-  }
 })
 
 output$table_basic_data_raw = DT::renderDataTable(server = FALSE,{
